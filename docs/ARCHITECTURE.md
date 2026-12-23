@@ -9,7 +9,7 @@
 - **Auto Scaling**: EKS managed node groups with Spot instance support
 
 ### Application Architecture
-- **Laravel 10**: Modern PHP framework
+- **Laravel 12**: Modern PHP framework
 - **PHP-FPM**: Production-ready process manager
 - **Nginx**: High-performance web server
 - **Container Runtime**: Docker with multi-stage builds

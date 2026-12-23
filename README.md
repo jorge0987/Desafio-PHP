@@ -119,7 +119,7 @@ Professional DevOps demonstration showcasing **modern cloud-native PHP deploymen
 
 ### **Application & Runtime**
 - **🐘 PHP 8.2** - Latest stable with performance optimizations
-- **⚡ Laravel 10** - Modern PHP framework  
+- **⚡ Laravel 12** - Modern PHP framework  
 - **🔥 Swoole/Octane** - High-performance async PHP runtime
 - **🐳 Docker** - Multi-stage builds optimized for ARM64
 - **☸️ Kubernetes** - Container orchestration with HPA

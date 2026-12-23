@@ -38,7 +38,6 @@ node_modules/
 
 # PHP
 vendor/
-composer.lock
 
 # Kubernetes
 kubeconfig

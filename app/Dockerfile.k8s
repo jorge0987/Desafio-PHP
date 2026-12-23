@@ -7,7 +7,7 @@
 FROM composer:2.6 AS vendor
 
 WORKDIR /app
-COPY composer.json ./
+COPY composer.json composer.lock ./
 # Instala dependências de produção e otimiza o autoloader
 RUN composer install --no-dev --no-interaction --no-plugins --no-scripts --prefer-dist --optimize-autoloader
 
