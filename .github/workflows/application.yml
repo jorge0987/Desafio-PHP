@@ -165,8 +165,11 @@ jobs:
     name: 🚀 Deploy to Staging
     runs-on: ubuntu-latest
     needs: build-and-scan
+    # !cancelled() em vez de success(): no disparo manual o code-quality é pulado,
+    # e success() pularia o deploy mesmo com o build aprovado.
     if: |
-      always() && 
+      !cancelled() &&
+      needs.build-and-scan.result == 'success' &&
       (github.event_name == 'push' || github.event.inputs.action == 'deploy') &&
       (github.event.inputs.environment == 'staging' || github.event.inputs.environment == '' || github.event_name == 'push')
     environment:
