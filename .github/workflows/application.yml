@@ -91,6 +91,9 @@ jobs:
     outputs:
       image-tag: ${{ steps.meta.outputs.tags }}
       image-digest: ${{ steps.build.outputs.digest }}
+    permissions:
+      contents: read
+      security-events: write # upload-sarif
     
     steps:
       - name: 📥 Checkout Code
@@ -137,6 +140,8 @@ jobs:
 
       - name: 🛡️ Run Trivy Security Scan
         uses: aquasecurity/trivy-action@master
+        env:
+          TRIVY_PLATFORM: linux/arm64
         with:
           image-ref: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
           format: 'sarif'
@@ -151,7 +156,7 @@ jobs:
       - name: 🔍 Check for Critical Vulnerabilities
         run: |
           CRITICAL=$(docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-            aquasec/trivy image --severity CRITICAL --format json \
+            aquasec/trivy image --platform linux/arm64 --severity CRITICAL --format json \
             ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }} | jq '.Results[].Vulnerabilities | length')
           
           if [ "$CRITICAL" -gt 0 ]; then
@@ -406,15 +411,17 @@ jobs:
       - name: ↩️ Perform Rollback
         run: |
           NAMESPACE="laravel"
+          RELEASE="laravel-app"
           if [ "${{ github.event.inputs.environment }}" == "staging" ]; then
             NAMESPACE="laravel-staging"
+            RELEASE="laravel-staging"
           fi
           
-          echo "Rolling back in namespace: $NAMESPACE"
-          helm rollback laravel-app -n $NAMESPACE
+          echo "Rolling back $RELEASE in namespace: $NAMESPACE"
+          helm rollback $RELEASE -n $NAMESPACE
           
           # Verify rollback
-          kubectl rollout status deployment -l app.kubernetes.io/instance=laravel-app -n $NAMESPACE
+          kubectl rollout status deployment -l app.kubernetes.io/instance=$RELEASE -n $NAMESPACE
 
   status:
     name: 📊 Deployment Status
