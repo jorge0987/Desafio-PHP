@@ -154,10 +154,21 @@ jobs:
           sarif_file: 'trivy-results.sarif'
 
       - name: 🔍 Check for Critical Vulnerabilities
+        env:
+          TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy # banco já baixado pelo scan
         run: |
-          CRITICAL=$(docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-            aquasec/trivy image --platform linux/arm64 --severity CRITICAL --format json \
-            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }} | jq '.Results[].Vulnerabilities | length')
+          # Usa o trivy instalado no passo do scan, com o login do ECR feito neste job
+          trivy image --platform linux/arm64 --severity CRITICAL --format json \
+            --output trivy-critical.json \
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          
+          # Soma as críticas de todos os alvos; relatório sem alvos é erro
+          CRITICAL=$(jq 'if (.Results | length) > 0 then [.Results[].Vulnerabilities // [] | length] | add else error("relatório sem alvos") end' trivy-critical.json)
+          
+          if ! [[ "$CRITICAL" =~ ^[0-9]+$ ]]; then
+            echo "❌ Trivy scan returned no valid result"
+            exit 1
+          fi
           
           if [ "$CRITICAL" -gt 0 ]; then
             echo "❌ Critical vulnerabilities found: $CRITICAL"
