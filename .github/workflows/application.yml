@@ -216,6 +216,7 @@ jobs:
         run: |
           helm lint ${{ env.HELM_CHART_PATH }}
           helm template laravel-staging ${{ env.HELM_CHART_PATH }} \
+            --namespace laravel-staging \
             --set image.tag=${{ github.sha }} \
             --set environment=staging \
             --dry-run --debug
@@ -234,7 +235,7 @@ jobs:
       - name: ✅ Verify Deployment
         run: |
           kubectl get pods -n laravel-staging
-          kubectl rollout status deployment/laravel-deployment -n laravel-staging --timeout=300s
+          kubectl rollout status deployment -l app.kubernetes.io/instance=laravel-staging -n laravel-staging --timeout=300s
 
       - name: 🔗 Get Load Balancer URL
         id: get-lb
@@ -242,7 +243,7 @@ jobs:
           # Wait for load balancer to be ready
           sleep 60
           
-          LB_HOSTNAME=$(kubectl get svc laravel-service -n laravel-staging -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+          LB_HOSTNAME=$(kubectl get svc -l app.kubernetes.io/instance=laravel-staging -n laravel-staging -o jsonpath='{.items[0].status.loadBalancer.ingress[0].hostname}')
           echo "load-balancer=$LB_HOSTNAME" >> $GITHUB_OUTPUT
           echo "Load Balancer: $LB_HOSTNAME"
 
@@ -266,7 +267,7 @@ jobs:
             
             if [ $i -eq 10 ]; then
               echo "❌ Health check failed after 10 attempts"
-              kubectl logs -l app=laravel -n laravel-staging --tail=50
+              kubectl logs -l app.kubernetes.io/instance=laravel-staging -n laravel-staging --tail=50
               exit 1
             fi
           done
@@ -327,10 +328,10 @@ jobs:
           sleep 300
           
           # Check pod health
-          kubectl get pods -l app=laravel-canary -n laravel
+          kubectl get pods -l app.kubernetes.io/instance=laravel-canary -n laravel
           
           # Check logs for errors
-          ERROR_COUNT=$(kubectl logs -l app=laravel-canary -n laravel --since=5m | grep -i error | wc -l)
+          ERROR_COUNT=$(kubectl logs -l app.kubernetes.io/instance=laravel-canary -n laravel --since=5m | grep -i error | wc -l)
           
           if [ $ERROR_COUNT -gt 5 ]; then
             echo "❌ Too many errors in canary: $ERROR_COUNT"
@@ -356,7 +357,7 @@ jobs:
         id: get-lb
         run: |
           sleep 60
-          LB_HOSTNAME=$(kubectl get svc laravel-service -n laravel -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+          LB_HOSTNAME=$(kubectl get svc -l app.kubernetes.io/instance=laravel-app -n laravel -o jsonpath='{.items[0].status.loadBalancer.ingress[0].hostname}')
           echo "load-balancer=$LB_HOSTNAME" >> $GITHUB_OUTPUT
 
       - name: 🏥 Production Health Check
@@ -413,7 +414,7 @@ jobs:
           helm rollback laravel-app -n $NAMESPACE
           
           # Verify rollback
-          kubectl rollout status deployment/laravel-deployment -n $NAMESPACE
+          kubectl rollout status deployment -l app.kubernetes.io/instance=laravel-app -n $NAMESPACE
 
   status:
     name: 📊 Deployment Status

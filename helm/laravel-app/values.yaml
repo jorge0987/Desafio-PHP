@@ -4,7 +4,6 @@
 # Global settings
 global:
   imageRegistry: "797805597792.dkr.ecr.us-east-1.amazonaws.com"
-  namespace: "laravel-demo"
 
 # Application configuration
 app:
@@ -124,9 +123,10 @@ affinity: {}
 # Service Account
 serviceAccount:
   create: true
-  annotations:
-    eks.amazonaws.com/role-arn: "arn:aws:iam::797805597792:role/laravel-swoole-poc-laravel-app"
-  name: "laravel-app-sa"
+  annotations: {}
+  # Vazio: usa o nome do release. Um nome fixo faria dois releases no mesmo
+  # namespace (canary e laravel-app) disputarem a mesma conta.
+  name: ""
 
 # Monitoring
 monitoring:

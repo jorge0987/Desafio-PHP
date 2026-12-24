@@ -218,7 +218,7 @@ jobs:
           fi
           
           sleep 60
-          LB_HOSTNAME=$(kubectl get svc laravel-service -n $NAMESPACE -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+          LB_HOSTNAME=$(kubectl get svc -l app.kubernetes.io/instance=laravel-app -n $NAMESPACE -o jsonpath='{.items[0].status.loadBalancer.ingress[0].hostname}')
           echo "load-balancer=$LB_HOSTNAME" >> $GITHUB_OUTPUT
 
   integration-tests:

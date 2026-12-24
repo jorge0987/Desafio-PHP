@@ -63,7 +63,7 @@ jobs:
               NAMESPACE="laravel-staging"
             fi
             
-            LB_URL=$(kubectl get svc laravel-service -n $NAMESPACE -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || echo "")
+            LB_URL=$(kubectl get svc -l app.kubernetes.io/name=laravel-app -n $NAMESPACE -o jsonpath='{.items[0].status.loadBalancer.ingress[0].hostname}' 2>/dev/null || echo "")
             echo "lb_url=$LB_URL" >> $GITHUB_OUTPUT
             
             echo "✅ Cluster active with load balancer: $LB_URL"
@@ -266,7 +266,7 @@ jobs:
             NAMESPACE="laravel-staging"
           fi
           
-          IMAGE=$(kubectl get deployment laravel-deployment -n $NAMESPACE -o jsonpath='{.spec.template.spec.containers[0].image}')
+          IMAGE=$(kubectl get deployment -l app.kubernetes.io/name=laravel-app -n $NAMESPACE -o jsonpath='{.items[0].spec.template.spec.containers[0].image}')
           echo "Scanning image: $IMAGE"
           
           # Configure ECR login
