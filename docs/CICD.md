@@ -125,7 +125,7 @@ on:
 
 env:
   AWS_REGION: us-east-1
-  ECR_REPOSITORY: laravel-k8s
+  ECR_REPOSITORY: laravel-swoole-poc/laravel-fpm
   EKS_CLUSTER: laravel-cluster
 
 jobs:

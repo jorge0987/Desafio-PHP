@@ -86,7 +86,7 @@ Use os valores do output acima:
 1. **AWS_ACCESS_KEY_ID**: `AccessKeyId` do output
 2. **AWS_SECRET_ACCESS_KEY**: `SecretAccessKey` do output
 3. **AWS_REGION**: `us-east-1`
-4. **ECR_REPOSITORY**: `laravel-k8s`
+4. **ECR_REPOSITORY**: `laravel-swoole-poc/laravel-fpm`
 
 ## 🧹 Limpeza (Opcional)
 

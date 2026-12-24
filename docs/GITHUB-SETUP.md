@@ -50,7 +50,7 @@ O ECR será criado automaticamente pelo Terraform, mas você pode definir o nome
 
 ```bash
 # Para usar o padrão do projeto
-ECR_REPOSITORY="laravel-k8s"
+ECR_REPOSITORY="laravel-swoole-poc/laravel-fpm"
 AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 ECR_REGISTRY="${AWS_ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com"
 FULL_ECR_URL="${ECR_REGISTRY}/${ECR_REPOSITORY}"
@@ -90,7 +90,7 @@ Valor: us-east-1
 **ECR_REPOSITORY**
 ```
 Nome: ECR_REPOSITORY
-Valor: laravel-k8s
+Valor: laravel-swoole-poc/laravel-fpm
 ```
 
 ## 🔄 Workflows Disponíveis
