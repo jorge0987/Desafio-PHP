@@ -2,6 +2,7 @@
 # Bateria ponta a ponta no cluster de scripts/cluster.sh.
 # Uso: scripts/e2e.sh [teste ...]   Sem argumento, roda todos, na ordem.
 # Precisa de docker, k3d, kubectl, helm e k6.
+# shellcheck disable=SC2317,SC2329 # os testes são chamados pelo nome
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,6 +28,7 @@ deploy() { # imagem [opções do helm]
 }
 
 ready_pod() { # um pod pronto que não está saindo
+    # shellcheck disable=SC2016 # é modelo do kubectl
     kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{$n := .metadata.name}}{{range .status.conditions}}{{if and (eq .type "Ready") (eq .status "True")}}{{$n}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' | head -1
 }
 
@@ -34,11 +36,7 @@ phase() { kubectl -n "$NS" get rollout "$APP" -o jsonpath='{.status.phase}'; }
 weight() { kubectl -n "$NS" get httproute "$APP" -o jsonpath='{.spec.rules[0].backendRefs[1].weight}'; }
 served() { curl -fsS -m 5 "$URL/" | grep -o '"version":"[^"]*"' | cut -d'"' -f4; }
 
-wait_ready_pod() { # um pod pronto que não está saindo
-    kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{$n := .metadata.name}}{{range .status.conditions}}{{if and (eq .type "Ready") (eq .status "True")}}{{$n}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' | head -1
-}
-
-phase() { # fase segundos
+wait_phase() { # fase segundos
     local i
     for ((i = 0; i < $2; i += 2)); do
         # O controlador precisa ter visto a última mudança antes de a fase valer.
