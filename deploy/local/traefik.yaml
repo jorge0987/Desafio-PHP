@@ -1,0 +1,21 @@
+# Liga a Gateway API no Traefik que já vem com o k3s.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    providers:
+      kubernetesIngress: {enabled: false}
+      kubernetesGateway: {enabled: true}
+    gateway:
+      enabled: true
+      listeners:
+        web:
+          port: 8000
+          protocol: HTTP
+          namespacePolicy: {from: All}
+    metrics:
+      prometheus:
+        addServicesLabels: true

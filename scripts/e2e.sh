@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# Bateria ponta a ponta no cluster de scripts/cluster.sh.
+# Uso: scripts/e2e.sh [teste ...]   Sem argumento, roda todos, na ordem.
+# Precisa de docker, k3d, kubectl, helm e k6.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+CLUSTER=${CLUSTER:-desafio-php}
+export KUBECONFIG=$PWD/.kube/$CLUSTER
+URL=http://127.0.0.1:${HTTP_PORT:-8088}
+NS=desafio-php
+APP=desafio
+OUT=$(mktemp -d)
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$OUT"' EXIT
+
+ALL=(instala rotas isolamento metricas entrega_boa entrega_com_erro entrega_quebrada pod_apagado php_encerrado no_drenado escala alerta)
+
+log() { echo "   $*"; }
+fail() { echo "   FALHOU: $*" >&2; return 1; }
+
+deploy() { # imagem [opções do helm]
+    local tag=$1; shift
+    helm upgrade --install "$APP" helm/desafio-php --namespace "$NS" \
+        --values deploy/local/values.yaml --set image.tag="$tag" "$@" > /dev/null
+}
+
+phase() { kubectl -n "$NS" get rollout "$APP" -o jsonpath='{.status.phase}'; }
+weight() { kubectl -n "$NS" get httproute "$APP" -o jsonpath='{.spec.rules[0].backendRefs[1].weight}'; }
+served() { curl -fsS -m 5 "$URL/" | grep -o '"version":"[^"]*"' | cut -d'"' -f4; }
+
+wait_phase() { # fase segundos
+    local i
+    for ((i = 0; i < $2; i += 2)); do
+        # O controlador precisa ter visto a última mudança antes de a fase valer.
+        if [ "$(kubectl -n "$NS" get rollout "$APP" -o jsonpath='{.metadata.generation}')" = \
+             "$(kubectl -n "$NS" get rollout "$APP" -o jsonpath='{.status.observedGeneration}')" ] \
+            && [ "$(kubectl -n "$NS" get deploy "$APP" -o jsonpath='{.metadata.generation}')" = \
+                 "$(kubectl -n "$NS" get rollout "$APP" -o jsonpath='{.status.workloadObservedGeneration}')" ] \
+            && [ "$(phase)" = "$1" ]; then
+            return 0
+        fi
+        sleep 2
+    done
+    kubectl -n "$NS" get rollout,pods
+    fail "o rollout não chegou a $1 em $2s (está em $(phase))"
+}
+
+load() { # nome duração erro_máximo [opções do k6]
+    local name=$1 duration=$2 max=$3; shift 3
+    k6 run --quiet -e BASE_URL="$URL" -e DURATION="$duration" -e MAX_ERROR_RATE="$max" "$@" \
+        tests/k6/load.js > "$OUT/$name" 2> "$OUT/$name.err"
+}
+
+result() { # nome pid
+    local status=0
+    wait "$2" || status=$?
+    log "$(cat "$OUT/$1")"
+    [ "$status" -eq 0 ] || { grep -i threshold "$OUT/$1.err" || true; fail "a carga passou do limite de erro ou de tempo"; }
+}
+
+prometheus() { # consulta
+    kubectl -n monitoring exec prometheus-monitoring-kube-prometheus-prometheus-0 -c prometheus -- \
+        promtool query instant http://localhost:9090 "$1"
+}
+
+images() {
+    docker build -q -t desafio-php:v1 --build-arg VERSION=v1 app > /dev/null
+    docker build -q -t desafio-php:v2 --build-arg VERSION=v2 app > /dev/null
+    docker build -q -t desafio-php:erro --target erro --build-arg BASE=desafio-php:v1 tests/imagens > /dev/null
+    docker build -q -t desafio-php:quebrada --target quebrada --build-arg BASE=desafio-php:v1 tests/imagens > /dev/null
+    k3d image import -c "$CLUSTER" desafio-php:v1 desafio-php:v2 desafio-php:erro desafio-php:quebrada > /dev/null
+}
+
+instala() { # sobe em um namespace que exige o nível "restricted"
+    images
+    kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+    kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted --overwrite > /dev/null
+    deploy v1
+    wait_phase Healthy 180
+    for _ in $(seq 30); do [ "$(served 2>/dev/null)" = v1 ] && return 0; sleep 2; done
+    fail "o serviço não respondeu com a versão v1"
+}
+
+rotas() {
+    k6 run --quiet --summary-mode=disabled -e BASE_URL="$URL" tests/k6/smoke.js
+}
+
+isolamento() { # a política de rede separa o serviço do resto do cluster
+    local ip
+    ip=$(kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o jsonpath='{.items[0].status.podIP}')
+    local probe="for p in 8080 8081; do nc -z -w 3 $ip \$p && echo aberta; done; nc -z -w 3 kubernetes.default 443 && echo controle"
+    local seen
+    seen=$(kubectl run "sonda-$RANDOM" -n default --rm -i --quiet --restart=Never --image=rancher/mirrored-library-busybox:1.37.0 \
+        --command -- sh -c "$probe; true")
+    [ "$seen" = controle ] || fail "outro namespace alcançou o serviço: $seen"
+    if kubectl -n "$NS" exec "deploy/$APP" -c php -- true 2>/dev/null; then :; fi
+    local pod
+    pod=$(kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o name | head -1)
+    kubectl -n "$NS" exec "$pod" -c php -- php -r \
+        'exit(@stream_socket_client("tcp://" . getenv("KUBERNETES_SERVICE_HOST") . ":443", $e, $m, 3) === false && @stream_socket_client("tcp://1.1.1.1:443", $e, $m, 3) === false ? 0 : 1);' \
+        || fail "o serviço conseguiu abrir conexão para fora"
+    kubectl -n "$NS" exec "$pod" -c php -- sh -c '! touch /app/x 2>/dev/null' || fail "o disco da imagem aceita escrita"
+}
+
+metricas() {
+    for _ in $(seq 30); do
+        if prometheus "app_info{namespace=\"$NS\"}" | grep -q version \
+            && prometheus "traefik_service_requests_total{service=~\"$NS-$APP-.*\"}" | grep -q service; then
+            return 0
+        fi
+        sleep 3
+    done
+    fail "o Prometheus não tem as métricas do serviço"
+}
+
+entrega_boa() { # v1 -> v2 sob carga, sem perder pedido
+    deploy v1; wait_phase Healthy 240
+    load boa 150s 0 & local pid=$!
+    sleep 5; deploy v2
+    local seen=0
+    for _ in $(seq 60); do [ "$(weight)" -gt 0 ] && seen=1 && break; sleep 1; done
+    [ "$seen" = 1 ] || fail "a versão nova nunca recebeu parte do tráfego"
+    log "versão nova com $(weight)% do tráfego"
+    wait_phase Healthy 240
+    result boa $pid
+    [ "$(served)" = v2 ] || fail "a v2 não assumiu"
+}
+
+entrega_com_erro() { # as probes passam, mas os pedidos falham: a análise tem de reverter sozinha
+    deploy v2; wait_phase Healthy 240
+    load erro 120s 0.25 & local pid=$!
+    sleep 5; deploy erro
+    wait_phase Degraded 180
+    log "revertida: $(kubectl -n "$NS" get rollout "$APP" -o jsonpath='{.status.message}' | head -c 160)"
+    [ "$(weight)" = 0 ] || fail "a versão com erro ainda recebe tráfego"
+    result erro $pid
+    for _ in $(seq 20); do [ "$(served)" = v2 ] || fail "a versão com erro ainda responde"; done
+    deploy v2; wait_phase Healthy 240
+}
+
+entrega_quebrada() { # erro de sintaxe: nunca fica pronta, nunca recebe tráfego
+    deploy v2; wait_phase Healthy 240
+    load quebrada 90s 0 & local pid=$!
+    sleep 5; deploy quebrada --set canary.progressDeadlineSeconds=60
+    wait_phase Degraded 180
+    result quebrada $pid
+    deploy v2; wait_phase Healthy 240
+}
+
+pod_apagado() {
+    load pod 40s 0 & local pid=$!
+    sleep 5
+    kubectl -n "$NS" delete "$(kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o name | head -1)" --wait=false > /dev/null
+    result pod $pid
+    wait_phase Healthy 120
+}
+
+php_encerrado() { # o PHP de um pod cai sem aviso; o pod tem de sair e voltar sozinho
+    local pod before
+    pod=$(kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o name | head -1)
+    before=$(kubectl -n "$NS" get "$pod" -o jsonpath='{.status.containerStatuses[?(@.name=="php")].restartCount}')
+    load php 40s 0.05 & local pid=$!
+    sleep 5
+    kubectl -n "$NS" exec "$pod" -c php -- sh -c 'kill -TERM 1'
+    result php $pid
+    kubectl -n "$NS" wait --for=condition=Ready "$pod" --timeout=60s > /dev/null
+    [ "$(kubectl -n "$NS" get "$pod" -o jsonpath='{.status.containerStatuses[?(@.name=="php")].restartCount}')" -gt "$before" ] \
+        || fail "o contêiner do PHP não reiniciou"
+}
+
+no_drenado() { # manutenção do nó: o PDB e o desligamento gradual seguram o tráfego
+    local node=k3d-$CLUSTER-agent-0
+    load no 90s 0 & local pid=$!
+    sleep 5
+    kubectl drain "$node" --ignore-daemonsets --delete-emptydir-data --timeout=80s \
+        --pod-selector="app.kubernetes.io/instance=$APP" > /dev/null 2>&1 || { kubectl uncordon "$node"; fail "o nó não esvaziou"; }
+    [ -z "$(kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" --field-selector spec.nodeName="$node" -o name)" ] \
+        || fail "sobrou pod no nó"
+    kubectl uncordon "$node" > /dev/null
+    result no $pid
+}
+
+escala() { # CPU alta cria pods
+    local before after
+    before=$(kubectl -n "$NS" get rollout "$APP" -o jsonpath='{.spec.replicas}')
+    load escala 120s 0.01 -e TARGET='/stress?ms=50' -e RATE=30 -e MAX_P95_MS=5000 & local pid=$!
+    for _ in $(seq 55); do
+        after=$(kubectl -n "$NS" get rollout "$APP" -o jsonpath='{.status.readyReplicas}')
+        [ "$after" -gt "$before" ] && break
+        sleep 2
+    done
+    result escala $pid
+    [ "$after" -gt "$before" ] || fail "continuou com $before pods"
+    log "de $before para $after pods"
+}
+
+alerta() { # fila no PHP dispara o alerta
+    load alerta 200s 1 -e TARGET='/stress?ms=5000' -e RATE=20 -e MAX_P95_MS=60000 & local pid=$!
+    for _ in $(seq 95); do
+        if prometheus 'ALERTS{alertname="DesafioPhpFila",alertstate="firing"}' | grep -q firing; then
+            kill $pid 2>/dev/null || true
+            return 0
+        fi
+        sleep 2
+    done
+    fail "o alerta de fila não disparou"
+}
+
+[ $# -gt 0 ] || set -- "${ALL[@]}"
+failed=()
+for name in "$@"; do
+    echo "== $name"
+    start=$SECONDS
+    # Em um processo separado, para o "set -e" valer dentro do teste.
+    status=0
+    if [[ " ${ALL[*]} " != *" $name "* ]]; then echo "teste desconhecido: $name" >&2; exit 1; fi
+    set +e; (set -e; "$name"); status=$?; set -e
+    if [ $status -eq 0 ]; then echo "   ok ($((SECONDS - start))s)"; else failed+=("$name"); fi
+done
+
+echo
+if [ ${#failed[@]} -gt 0 ]; then echo "Falharam: ${failed[*]}"; exit 1; fi
+echo "Todos passaram."

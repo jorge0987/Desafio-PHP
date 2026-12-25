@@ -1,0 +1,15 @@
+# Produção. O Argo CD aplica o que está neste arquivo, na main.
+image:
+  # A versão e o digest vêm do resumo do workflow Release.
+  tag: "1.0.0"
+  digest: ""
+route:
+  gateway: {name: traefik-gateway, namespace: traefik}
+networkPolicy:
+  gatewayNamespace: traefik
+monitoring:
+  enabled: true
+canary:
+  enabled: true
+  steps: [5, 25, 50]
+  stepSeconds: 120

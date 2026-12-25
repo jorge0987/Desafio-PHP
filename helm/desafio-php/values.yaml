@@ -1,0 +1,58 @@
+image:
+  repository: ghcr.io/jorge0987/desafio-php
+  # Obrigatório: tag ou digest. O digest garante que roda a imagem assinada.
+  tag: ""
+  digest: ""
+
+nginx:
+  image: nginxinc/nginx-unprivileged:1.30-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {memory: 64Mi}
+
+php:
+  # Processos do PHP-FPM. Ao mudar, reveja a memória: processos x 32Mi + 64Mi + base.
+  maxChildren: 8
+  # Rota que ocupa CPU. Só para teste de carga.
+  stressEnabled: false
+  # Sem limite de CPU: o limite atrasaria pedidos mesmo com CPU livre no nó.
+  resources:
+    requests: {cpu: 200m, memory: 128Mi}
+    limits: {memory: 384Mi}
+
+autoscaling:
+  minReplicas: 3
+  maxReplicas: 10
+  # Porcentagem da CPU pedida pelo contêiner do PHP.
+  targetCPUUtilizationPercentage: 70
+
+route:
+  # Precisa de um Gateway (Gateway API) no cluster.
+  enabled: true
+  gateway:
+    name: ""
+    namespace: ""
+    sectionName: ""
+  hostnames: []
+
+canary:
+  # Precisa do Argo Rollouts com o plugin da Gateway API e do Prometheus.
+  enabled: false
+  prometheusAddress: http://prometheus-operated.monitoring:9090
+  steps: [10, 50]
+  # Tempo em cada etapa antes de a próxima começar.
+  stepSeconds: 60
+  # Abaixo desta fração de respostas sem erro 5xx, a versão nova é retirada.
+  minSuccessRate: 0.99
+  # Pod que não fica pronto neste prazo cancela a entrega.
+  progressDeadlineSeconds: 300
+
+networkPolicy:
+  enabled: true
+  # Namespaces que podem chamar o serviço e ler as métricas.
+  gatewayNamespace: ""
+  monitoringNamespace: monitoring
+
+monitoring:
+  # Precisa do Prometheus Operator.
+  enabled: false

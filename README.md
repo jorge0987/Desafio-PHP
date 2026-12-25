@@ -1,81 +1,56 @@
 # Desafio-PHP
 
-Projeto de estudo: um serviço PHP pequeno, empacotado em contêiner, com chart Helm e o desenho de um cluster EKS em Terraform.
+Projeto de estudo: um serviço PHP pequeno, com uma implantação cloud native completa e testada de ponta a ponta em cluster local.
 
-> **A AWS ainda não está configurada.** O cluster descrito aqui nunca rodou e não há ambiente no ar. PR e push na `main` não usam credencial da AWS. Publicar a imagem e fazer deploy só acontecem por disparo manual, e hoje esses disparos falham.
+> **Não há ambiente na AWS.** O Terraform está escrito e testado com um provedor simulado, mas não foi aplicado a partir desta versão.
 
-## O que existe
+## O que tem aqui
 
-| Parte | Onde | Situação |
+| Parte | Onde | Como é conferida |
 |---|---|---|
-| Serviço PHP | `app/src/public/index.php` | PHP puro, sem framework, com testes de rota |
-| Imagem nginx + PHP-FPM | `app/Dockerfile.k8s` | Roda sem usuário root, em amd64 e arm64 |
-| Chart Helm | `helm/laravel-app` | Testado em cluster local (k3s) |
-| VPC, EKS, ECR e IAM | `terraform/` | Passa em `validate`, nunca aplicado |
-| Workflows | `.github/workflows` | Conferem cada PR; o caminho até a AWS nunca foi exercitado |
-| Testes de carga k6 | `benchmarks/k6-scripts` | O de fumaça roda no CI; não há resultado publicado |
+| Serviço PHP 8.5, sem framework | `app/` | Testes de rota, PHPStan e PHPCS |
+| Imagem sem root, amd64 e arm64 | `app/Dockerfile` | Construída, testada e verificada pelo Trivy nas duas arquiteturas |
+| Chart Helm | `helm/desafio-php` | Esquema do Kubernetes e instalação em cluster |
+| Entrega progressiva (Argo Rollouts) | `helm/desafio-php/templates/rollout.yaml` | Versão boa, versão com erro e versão quebrada, sob carga |
+| Métricas, SLO e alertas | `helm/desafio-php/templates/monitoring.yaml` | Coleta e disparo de alerta em cluster |
+| GitOps (Argo CD) | `deploy/argocd` | Esquema conferido |
+| EKS 1.37 em Terraform | `terraform/` | `terraform test`, sem conta na AWS |
 
-O desenho está em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+## Rodar
 
-## Como rodar
-
-Precisa de Docker. A partir da raiz do repositório:
-
-```bash
-docker build -f app/Dockerfile.k8s -t desafio-php app
-docker run --rm -p 8080:8080 desafio-php
-```
-
-Em outro terminal:
-
-```bash
-curl http://localhost:8080/        # JSON com a versão do PHP e as rotas
-curl http://localhost:8080/health  # JSON, respondido pelo PHP
-curl http://localhost:8080/metrics # processos e fila do PHP-FPM, no formato do Prometheus
-```
-
-Com Prometheus junto, em `http://localhost:9090`:
+Só o serviço, com Docker:
 
 ```bash
 docker compose -f app/docker-compose.yml up --build
+curl http://localhost:8080/          # versão, PHP e pod
+curl http://localhost:8081/metrics   # porta interna: métricas do PHP-FPM
 ```
 
-O `app/build-and-test.sh` sobe esse mesmo ambiente, confere as rotas e desliga.
-
-Para conferir o chart e o Terraform sem conta na AWS:
+O cluster completo, com Gateway, Prometheus e Argo Rollouts (Linux, cerca de 3 GB de memória):
 
 ```bash
-helm lint helm/laravel-app --set image.tag=teste
-helm template laravel-app helm/laravel-app --set image.tag=teste
-
-cd terraform
-terraform init -backend=false
-terraform validate
+scripts/tools.sh                     # ferramentas em .bin/, com SHA-256 conferido
+export PATH="$PWD/.bin:$PATH"
+scripts/cluster.sh up
+scripts/e2e.sh                       # a bateria descrita em docs/TESTING.md
+scripts/cluster.sh down
 ```
 
-## O que não funciona ainda
+## Publicar uma versão
 
-- **Deploy na AWS:** faltam credencial, cluster e estado remoto do Terraform. Veja [docs/CICD.md](docs/CICD.md).
-- **Laravel:** o `composer.json` pede o Laravel 12, mas a aplicação não o carrega.
-- **Observabilidade:** há métricas, mas não há painel nem alerta.
-- **Canary:** sobe ao lado da produção, mas não recebe tráfego dela.
-- **Terraform:** usa EKS 1.30, versão que já saiu de suporte, e a API do cluster aceita qualquer origem.
+1. Crie a tag `vX.Y.Z`. O workflow **Release** repete todos os testes, publica a imagem e o chart no GitHub Container Registry e assina a imagem.
+2. Ponha a versão e o digest em `deploy/argocd/values.yaml`, por PR. O Argo CD aplica, e a versão nova recebe 5%, 25% e 50% do tráfego antes de assumir.
 
-## Próximos passos
+## Falta fazer
 
-1. Ativar o estado remoto do Terraform, com trava.
-2. Atualizar as versões do EKS e dos nós.
-3. Trocar a chave da AWS por OIDC e separar os ambientes, com aprovação para produção e destruição.
-4. Refazer o canary para receber parte do tráfego.
-5. Decidir se a aplicação usa o Laravel ou se ele sai do `composer.json`.
-6. Só então criar o cluster na AWS, com limite de gasto e destruição testada.
+- Aplicar na AWS e repetir a bateria lá. O passo a passo está em [docs/AWS.md](docs/AWS.md).
+- TLS no Gateway, com certificado e domínio.
+- Destino para os alertas. Hoje eles disparam no Prometheus e ninguém é avisado.
+- Exigir a assinatura da imagem na entrada do cluster.
 
 ## Documentação
 
-- [Arquitetura](docs/ARCHITECTURE.md)
-- [Implantação](docs/DEPLOYMENT.md)
-- [CI/CD](docs/CICD.md)
+- [Arquitetura e escolhas](docs/ARCHITECTURE.md)
 - [Testes](docs/TESTING.md)
-- [Terraform](terraform/README.md)
-- [Acesso do GitHub à AWS](docs/IAM-SETUP.md)
-- [Configuração do GitHub](docs/GITHUB-SETUP.md)
+- [Runbook](docs/RUNBOOK.md)
+- [Caminho até a AWS](docs/AWS.md)

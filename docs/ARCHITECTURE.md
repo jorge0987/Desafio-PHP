@@ -1,64 +1,58 @@
 # Arquitetura
 
-O cluster EKS descrito aqui nunca rodou na AWS. Esta página separa o que roda, em contêiner e em cluster local, do que está só escrito.
-
-## Serviço, que roda em contêiner
+## Caminho de um pedido
 
 ```text
-cliente -> nginx :8080 -> PHP-FPM 127.0.0.1:9000 -> public/index.php
+cliente -> Gateway (Traefik) -> Service -> pod [ nginx :8080 -> PHP-FPM 127.0.0.1:9000 ]
+                 |
+                 +-- durante uma entrega, uma parte vai para o Service da versão nova
 ```
 
-- nginx e PHP-FPM ficam na mesma imagem, com o usuário `appuser` (UID 1001).
-- `app/docker/k8s/start.sh` inicia o PHP-FPM, confere a porta 9000 e deixa o nginx em primeiro plano.
-- `/ping` e `/status` são respondidos pelo PHP-FPM, sem executar código da aplicação.
-- As outras rotas são respondidas pelo `index.php`: `/`, `/info`, `/health`, `/ready`, `/metrics` e `/stress`.
-- Com o PHP parado, o nginx devolve 502. O `/stress` ocupa CPU de propósito, por até 5 segundos, e não deve ficar aberto na internet.
-- Não há banco de dados nem Redis neste repositório.
+Cada pod tem dois contêineres, um processo principal em cada:
 
-## Notas de PHP-FPM
+- **nginx:** recebe HTTP na porta 8080. A porta 8081 é interna e serve probes e métricas.
+- **php:** só PHP-FPM, acessível apenas de dentro do pod.
 
-- A imagem usa `pm = dynamic` com até 20 processos (`app/docker/k8s/php-fpm.conf`). O chart troca esse arquivo por outro, com até 50 (`helm/laravel-app/values.yaml`).
-- Para dimensionar `pm.max_children`: (memória do contêiner - memória dos outros processos) / memória média por processo. É preciso medir com carga; os valores atuais não foram calibrados.
-- Quando todos os processos estão ocupados, os pedidos esperam em fila. Em `/status`, veja `listen queue` e `max children reached`.
-- `opcache.validate_timestamps = 0`: mudança em arquivo PHP só vale depois de reiniciar o contêiner.
-- Pedidos com mais de 10 segundos vão para o log lento; com mais de 30, são encerrados.
+Se o PHP-FPM morre, o Kubernetes vê o contêiner terminar e o reinicia. Com os dois processos em um contêiner só, essa queda ficava escondida.
 
-## Checagem de saúde
+## Escolhas
 
-| Probe | O que faz | Quando falha |
+| Escolha | Motivo |
+|---|---|
+| PHP puro, sem framework | O Laravel estava no `composer.json`, mas nada o carregava. Sem ele, a imagem não tem dependência em produção |
+| Gateway API no lugar de Ingress | Permite dividir o tráfego entre versões sem anotação de fabricante |
+| Argo Rollouts | A versão nova recebe uma parte do tráfego e é retirada sozinha se a taxa de erro subir |
+| Argo CD | O cluster segue o que está na `main`. O CI não precisa de acesso ao cluster |
+| Número fixo de processos PHP | A memória máxima do pod é conhecida: 8 processos x 32 MiB + 64 MiB de opcache |
+| Sem limite de CPU | O limite atrasa pedidos mesmo com CPU livre no nó. A memória tem limite |
+| EKS Auto Mode | A AWS cuida de nós, discos, rede e balanceador. Custa um adicional por nó |
+| GitHub Container Registry | A imagem é pública; não precisa de registro na AWS |
+
+## Saúde
+
+| Probe | Rota | O que prova |
 |---|---|---|
-| Readiness | `GET /ready`, respondido pelo `index.php`, com limite de 10s | PHP parado, travado ou com erro fatal. O pod sai do Service |
-| Liveness | `nc -z 127.0.0.1 9000` | PHP-FPM encerrado. O contêiner reinicia |
+| Startup e readiness | `/ready`, na porta 8081 | nginx e PHP respondem. Se falhar, o pod sai do balanceamento |
+| Liveness | `/livez`, na porta 8081 | Só o nginx. Pico de carga no PHP não reinicia o pod |
 
-- A liveness não usa um processo do PHP. Por isso, um pico de carga não reinicia pods.
-- O limite de 10s da readiness tolera fila. PHP parado falha na hora, sem esperar o limite.
-- Se todos os pods ficarem saturados por mais de cerca de 30s, todos podem sair do Service ao mesmo tempo.
-- As probes não aparecem no log do PHP-FPM.
+No desligamento, o nginx continua atendendo por 10 segundos enquanto o pod sai do balanceamento. O PHP-FPM para depois dele e termina os pedidos em andamento.
+
+## Segurança
+
+- Roda no nível `restricted` do Kubernetes: sem root, sem capacidades, disco somente leitura, `seccomp` padrão.
+- O pod não recebe credencial da API do Kubernetes.
+- A rede aceita só o Gateway (8080) e o Prometheus (8081). Nenhuma saída é permitida.
+- `/metrics` e `/ready` não existem na porta pública. `/stress` vem desligada.
+- As imagens base são fixadas por digest. A imagem publicada leva assinatura, SBOM e proveniência.
 
 ## Desenho para a AWS
 
-Definido em `terraform/`, com os valores de `terraform.tfvars`:
+Escrito em `terraform/` e **nunca aplicado**: VPC em três zonas, EKS 1.37 em Auto Mode, API do cluster fechada para a internet por padrão, alerta de gasto e estado remoto com trava. O caminho está em [AWS.md](AWS.md).
 
-| Item | Configuração |
-|---|---|
-| Rede | VPC em 3 zonas, sub-redes públicas e privadas, 1 NAT Gateway |
-| Cluster | EKS 1.30, com segredos cifrados por KMS |
-| Nós | Grupo gerenciado `t4g.medium` (ARM64), spot, de 1 a 4 nós |
-| Imagens | 4 repositórios ECR, com verificação no envio |
-| IAM | Papéis para contas de serviço de componentes do cluster |
+## Limites conhecidos
 
-Escolhas que cortam custo e reduzem disponibilidade:
-
-- Um único NAT Gateway: se a zona dele cair, os nós das outras perdem a saída para a internet.
-- Nós spot: a AWS pode retirá-los com aviso curto.
-
-Pontos em aberto: a API do cluster aceita qualquer origem (`0.0.0.0/0`), a versão 1.30 saiu de suporte, o metrics-server não é instalado e não há autoscaler de nós.
-
-## Chart
-
-O chart `helm/laravel-app` gera ConfigMap, Service, Deployment, HPA e ServiceAccount, no namespace do release. O registro da imagem vem de `global.imageRegistry`, e a tag é obrigatória (`image.tag`).
-
-- Service do tipo LoadBalancer, em HTTP. O Ingress está desligado e não há TLS.
-- HPA de 2 a 10 pods, por CPU (70%) e memória (80%). Precisa do metrics-server.
-- Contêiner sem root, sem escalada de privilégio e sem capacidades do Linux.
-- Não há NetworkPolicy, PodDisruptionBudget nem gestão de segredos.
+- Não há TLS no chart. Ele deve terminar no Gateway, com certificado do ambiente.
+- A análise da entrega usa as métricas do Traefik. Outro Gateway exige trocar a consulta em `templates/rollout.yaml` e em `templates/monitoring.yaml`.
+- Sem tráfego, a análise não aprova nem reprova: a entrega avança só pelas probes.
+- Não há rastreamento distribuído. O log do nginx traz `request_id`, repassado ao PHP.
+- A assinatura da imagem é gerada, mas o cluster ainda não a exige na entrada.

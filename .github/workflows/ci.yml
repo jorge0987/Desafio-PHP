@@ -1,0 +1,124 @@
+name: CI
+
+# Nada aqui usa a AWS nem publica imagem.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Toda segunda: acha vulnerabilidade nova em imagem que não mudou.
+    - cron: '0 9 * * 1'
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  php:
+    name: PHP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.5'
+          coverage: none
+      - run: composer validate --strict
+      - run: composer install --no-progress
+      - run: vendor/bin/phpcs --standard=PSR12 src tests
+      - run: vendor/bin/phpstan analyse src tests --level=8
+      - run: vendor/bin/phpunit tests
+      - run: composer audit
+
+  manifestos:
+    name: Chart, Terraform e workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          scripts/tools.sh actionlint helm kubeconform terraform
+          echo "$PWD/.bin" >> "$GITHUB_PATH"
+      - run: actionlint
+      - run: shellcheck scripts/*.sh
+      - run: scripts/check-chart.sh
+      - name: Terraform
+        run: |
+          terraform fmt -check -recursive terraform
+          for dir in terraform terraform/bootstrap; do
+            terraform -chdir="$dir" init -backend=false -input=false -lockfile=readonly
+            terraform -chdir="$dir" validate
+            terraform -chdir="$dir" test
+          done
+      - name: Configurações inseguras
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          trivyignores: .trivyignore
+          skip-dirs: tests/imagens,**/.terraform
+
+  imagem:
+    name: Imagem (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t desafio-php:local app
+      - name: As rotas respondem
+        run: |
+          docker compose -f app/docker-compose.yml up -d --no-build --wait
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8081/ready
+          docker run --rm --network host -v "$PWD/tests/k6:/k6:ro" grafana/k6:2.4.0 run --quiet /k6/smoke.js
+          docker compose -f app/docker-compose.yml down
+      - name: Vulnerabilidades com correção disponível
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: desafio-php:local
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+  cluster:
+    name: Ponta a ponta em cluster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          scripts/tools.sh helm k3d k6 kubectl
+          echo "$PWD/.bin" >> "$GITHUB_PATH"
+      - run: scripts/cluster.sh up
+      - run: scripts/e2e.sh
+      - name: Estado do cluster
+        if: failure()
+        run: |
+          export KUBECONFIG=$PWD/.kube/desafio-php
+          kubectl get pods -A -o wide
+          kubectl -n desafio-php describe rollout,httproute,analysisrun
+          kubectl -n desafio-php get events --sort-by=.lastTimestamp | tail -50
+          kubectl -n argo-rollouts logs deploy/argo-rollouts --tail=100

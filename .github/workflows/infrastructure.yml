@@ -1,262 +1,95 @@
-name: 🏗️ Infrastructure Management
+name: Infraestrutura
 
+# Só por disparo manual. Usa credencial temporária (OIDC), nunca chave guardada.
+# Preparação: docs/AWS.md
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: 'Infrastructure Action'
+        description: O que fazer
         required: true
-        default: 'plan'
+        default: plan
         type: choice
-        options:
-        - plan
-        - apply
-        - destroy
-      environment:
-        description: 'Target Environment'
-        required: true
-        default: 'staging'
-        type: choice
-        options:
-        - staging
-        - production
-  
-  # Push e PR só conferem formato e validade, sem credencial da AWS.
-  push:
-    branches:
-      - main
-    paths:
-      - 'terraform/**'
-      - '.github/workflows/infrastructure.yml'
-
-  pull_request:
-    branches:
-      - main
-    paths:
-      - 'terraform/**'
-      - '.github/workflows/infrastructure.yml'
+        options: [plan, apply, destroy]
+      confirm:
+        description: Para destroy, escreva o nome do cluster
+        required: false
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: infrastructure
+  cancel-in-progress: false
+
 env:
   AWS_REGION: us-east-1
-  TF_VERSION: 1.5.7
+  TF_IN_AUTOMATION: 'true'
+  TF_INPUT: 'false'
+  TF_VAR_admin_role_arns: ${{ vars.TF_ADMIN_ROLE_ARNS }}
+  TF_VAR_permissions_boundary_arn: ${{ vars.TF_PERMISSIONS_BOUNDARY_ARN }}
+  TF_VAR_monthly_budget_usd: ${{ vars.TF_MONTHLY_BUDGET_USD }}
+  TF_VAR_budget_email: ${{ secrets.TF_BUDGET_EMAIL }}
 
 jobs:
-  terraform-validate:
-    name: ✅ Terraform Validate
-    runs-on: ubuntu-latest
-    if: github.event_name != 'workflow_dispatch'
-    defaults:
-      run:
-        working-directory: terraform
-
+  plan:
+    runs-on: ubuntu-24.04
+    environment: aws-plan
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - name: 📥 Checkout Code
-        uses: actions/checkout@v4
-
-      - name: 🏗️ Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-
-      - name: 🔍 Terraform Format Check
-        run: terraform fmt -check
-
-      - name: ✅ Terraform Validate
+      - name: Confere os pedidos
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIRM: ${{ inputs.confirm }}
+          BUCKET: ${{ vars.TF_STATE_BUCKET }}
         run: |
-          terraform init -backend=false
-          terraform validate
-
-  terraform-plan:
-    name: 📋 Terraform Plan
-    runs-on: ubuntu-latest
-    if: github.event.inputs.action == 'plan'
-    outputs:
-      plan-exitcode: ${{ steps.plan.outputs.exitcode }}
-    
-    steps:
-      - name: 📥 Checkout Code
-        uses: actions/checkout@v4
-
-      - name: 🔧 Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+          [ -n "$BUCKET" ] || { echo "::error::A AWS ainda não foi preparada. Veja docs/AWS.md."; exit 1; }
+          [ "$ACTION" != destroy ] || [ "$CONFIRM" = desafio-php ] || { echo "::error::Para destruir, escreva desafio-php no campo de confirmação."; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          persist-credentials: false
+      - run: |
+          scripts/tools.sh terraform
+          echo "$PWD/.bin" >> "$GITHUB_PATH"
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-
-      - name: 🏗️ Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-
-      - name: 🔍 Terraform Format Check
-        working-directory: terraform
-        run: terraform fmt -check
-
-      - name: 🚀 Terraform Init
-        working-directory: terraform
+      - env:
+          BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          DESTROY: ${{ inputs.action == 'destroy' && '-destroy' || '' }}
         run: |
-          terraform init \
-            -backend-config="bucket=laravel-terraform-state-${{ github.repository_owner }}" \
-            -backend-config="key=${{ github.event.inputs.environment }}/terraform.tfstate" \
-            -backend-config="region=${{ env.AWS_REGION }}"
+          terraform -chdir=terraform init -backend-config="bucket=$BUCKET" -lockfile=readonly
+          terraform -chdir=terraform plan $DESTROY
 
-      - name: ✅ Terraform Validate
-        working-directory: terraform
-        run: terraform validate
-
-      - name: 📊 Terraform Plan
-        id: plan
-        working-directory: terraform
-        run: |
-          terraform plan \
-            -var-file="terraform.tfvars" \
-            -var="environment=${{ github.event.inputs.environment }}" \
-            -out=tfplan \
-            -detailed-exitcode
-        continue-on-error: true
-
-      # -detailed-exitcode: 0 sem mudança, 2 com mudança, 1 erro
-      - name: ❌ Fail on Plan Error
-        if: steps.plan.outputs.exitcode != '0' && steps.plan.outputs.exitcode != '2'
-        run: exit 1
-
-  terraform-apply:
-    name: 🚀 Terraform Apply
-    runs-on: ubuntu-latest
-    needs: terraform-plan
-    if: github.event.inputs.action == 'apply' && needs.terraform-plan.outputs.plan-exitcode == '2'
-    environment: 
-      name: ${{ github.event.inputs.environment }}
-      url: https://console.aws.amazon.com/eks/home?region=us-east-1#/clusters
-    
+  # O ambiente aws-apply precisa de revisor obrigatório: a aprovação é a leitura do plano acima.
+  apply:
+    if: inputs.action != 'plan'
+    needs: plan
+    runs-on: ubuntu-24.04
+    environment: aws-apply
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - name: 📥 Checkout Code
-        uses: actions/checkout@v4
-
-      - name: 🔧 Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          persist-credentials: false
+      - run: |
+          scripts/tools.sh terraform
+          echo "$PWD/.bin" >> "$GITHUB_PATH"
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-
-      - name: 🏗️ Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-
-      - name: 🚀 Terraform Init
-        working-directory: terraform
+      - env:
+          BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          DESTROY: ${{ inputs.action == 'destroy' && '-destroy' || '' }}
         run: |
-          terraform init \
-            -backend-config="bucket=laravel-terraform-state-${{ github.repository_owner }}" \
-            -backend-config="key=${{ github.event.inputs.environment }}/terraform.tfstate" \
-            -backend-config="region=${{ env.AWS_REGION }}"
-
-      - name: 📊 Terraform Plan
-        working-directory: terraform
-        run: |
-          terraform plan \
-            -var-file="terraform.tfvars" \
-            -var="environment=${{ github.event.inputs.environment }}" \
-            -out=tfplan
-
-      - name: ✅ Terraform Apply
-        working-directory: terraform
-        run: terraform apply -auto-approve tfplan
-
-      - name: 📋 Get Cluster Info
-        id: cluster-info
-        run: |
-          CLUSTER_NAME=$(aws eks list-clusters --region ${{ env.AWS_REGION }} --query 'clusters[0]' --output text)
-          CLUSTER_ENDPOINT=$(aws eks describe-cluster --name $CLUSTER_NAME --region ${{ env.AWS_REGION }} --query 'cluster.endpoint' --output text)
-          echo "cluster-name=$CLUSTER_NAME" >> $GITHUB_OUTPUT
-          echo "cluster-endpoint=$CLUSTER_ENDPOINT" >> $GITHUB_OUTPUT
-
-      - name: 🔧 Update Kubeconfig
-        run: |
-          aws eks update-kubeconfig \
-            --name ${{ steps.cluster-info.outputs.cluster-name }} \
-            --region ${{ env.AWS_REGION }}
-
-      - name: ✅ Verify Cluster
-        run: |
-          kubectl get nodes
-          kubectl get pods -A
-
-      - name: 📢 Notify Success
-        if: success()
-        run: |
-          echo "🎉 Infrastructure deployed successfully!"
-          echo "Cluster: ${{ steps.cluster-info.outputs.cluster-name }}"
-          echo "Endpoint: ${{ steps.cluster-info.outputs.cluster-endpoint }}"
-
-  terraform-destroy:
-    name: 💥 Terraform Destroy
-    runs-on: ubuntu-latest
-    if: github.event.inputs.action == 'destroy'
-    environment: 
-      name: ${{ github.event.inputs.environment }}-destroy
-      url: https://console.aws.amazon.com/eks/home?region=us-east-1
-    
-    steps:
-      - name: 📥 Checkout Code
-        uses: actions/checkout@v4
-
-      - name: 🔧 Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ env.AWS_REGION }}
-
-      - name: 🏗️ Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-
-      - name: 🚀 Terraform Init
-        working-directory: terraform
-        run: |
-          terraform init \
-            -backend-config="bucket=laravel-terraform-state-${{ github.repository_owner }}" \
-            -backend-config="key=${{ github.event.inputs.environment }}/terraform.tfstate" \
-            -backend-config="region=${{ env.AWS_REGION }}"
-
-      - name: 🧹 Clean Applications First
-        continue-on-error: true
-        run: |
-          # Update kubeconfig if cluster exists
-          CLUSTER_NAME=$(aws eks list-clusters --region ${{ env.AWS_REGION }} --query 'clusters[0]' --output text)
-          if [ "$CLUSTER_NAME" != "None" ]; then
-            aws eks update-kubeconfig --name $CLUSTER_NAME --region ${{ env.AWS_REGION }}
-            
-            # Remove all Helm releases
-            helm list -A -q | xargs -I {} helm uninstall {} -n $(helm list -A | grep {} | awk '{print $2}') || true
-            
-            # Delete all load balancers
-            kubectl get svc -A -o json | jq -r '.items[] | select(.spec.type=="LoadBalancer") | "\(.metadata.namespace) \(.metadata.name)"' | while read ns name; do
-              kubectl delete svc $name -n $ns || true
-            done
-            
-            # Wait for load balancers cleanup
-            sleep 60
-          fi
-
-      - name: 💥 Terraform Destroy
-        working-directory: terraform
-        run: |
-          terraform destroy \
-            -var-file="terraform.tfvars" \
-            -var="environment=${{ github.event.inputs.environment }}" \
-            -auto-approve
-
-      - name: 📢 Notify Destruction
-        if: success()
-        run: |
-          echo "💥 Infrastructure destroyed successfully!"
-          echo "Environment: ${{ github.event.inputs.environment }}"
+          terraform -chdir=terraform init -backend-config="bucket=$BUCKET" -lockfile=readonly
+          terraform -chdir=terraform apply -auto-approve $DESTROY

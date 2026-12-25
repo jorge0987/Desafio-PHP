@@ -1,0 +1,58 @@
+{{- if .Values.canary.enabled }}
+{{- if not .Values.route.enabled }}{{ fail "canary.enabled precisa de route.enabled" }}{{ end }}
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ include "app.fullname" . }}
+  labels: {{- include "app.labels" . | nindent 4 }}
+spec:
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: {{ .Values.canary.progressDeadlineSeconds }}
+  progressDeadlineAbort: true
+  workloadRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "app.fullname" . }}
+    scaleDown: onsuccess
+  strategy:
+    canary:
+      stableService: {{ include "app.fullname" . }}
+      canaryService: {{ include "app.fullname" . }}-canary
+      maxUnavailable: 0
+      maxSurge: 1
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI:
+            httpRoute: {{ include "app.fullname" . }}
+            namespace: {{ .Release.Namespace }}
+      analysis:
+        startingStep: 1
+        templates:
+          - templateName: {{ include "app.fullname" . }}
+      steps:
+        {{- range .Values.canary.steps }}
+        - setWeight: {{ . }}
+        - pause: {duration: {{ $.Values.canary.stepSeconds }}s}
+        {{- end }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ include "app.fullname" . }}
+  labels: {{- include "app.labels" . | nindent 4 }}
+spec:
+  metrics:
+    - name: taxa-de-sucesso
+      initialDelay: 20s
+      interval: 10s
+      failureLimit: 1
+      # Sem tráfego não há medida; isso não aprova nem reprova.
+      successCondition: len(result) == 0 || isNaN(result[0]) || result[0] >= {{ .Values.canary.minSuccessRate }}
+      provider:
+        prometheus:
+          address: {{ .Values.canary.prometheusAddress }}
+          query: |
+            sum(rate(traefik_service_requests_total{service=~"{{ .Release.Namespace }}-{{ include "app.fullname" . }}-canary-.*",code!~"5.."}[1m]))
+            /
+            sum(rate(traefik_service_requests_total{service=~"{{ .Release.Namespace }}-{{ include "app.fullname" . }}-canary-.*"}[1m]))
+{{- end }}

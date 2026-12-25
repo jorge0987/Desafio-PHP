@@ -1,28 +1,14 @@
 {
-    "name": "laravel/k8s-demo",
+    "name": "jorge0987/desafio-php",
     "type": "project",
-    "description": "Laravel application optimized for Kubernetes deployment",
-    "keywords": ["laravel", "kubernetes", "devops", "swoole", "php-fpm"],
+    "description": "Serviço HTTP em PHP puro, sem dependência em produção",
     "license": "MIT",
     "require": {
-        "php": "^8.2",
-        "guzzlehttp/guzzle": "^7.2",
-        "laravel/framework": "^12.77",
-        "laravel/octane": "^2.0",
-        "laravel/sanctum": "^4.0",
-        "laravel/tinker": "^2.8",
-        "predis/predis": "^3.0",
-        "promphp/prometheus_client_php": "^2.6"
+        "php": "^8.5"
     },
     "require-dev": {
-        "fakerphp/faker": "^1.9.1",
-        "laravel/pint": "^1.0",
-        "laravel/sail": "^1.18",
-        "mockery/mockery": "^1.4.4",
-        "nunomaduro/collision": "^8.0",
         "phpstan/phpstan": "^2.4",
-        "phpunit/phpunit": "^11.5",
-        "spatie/laravel-ignition": "^2.0",
+        "phpunit/phpunit": "^12.5",
         "squizlabs/php_codesniffer": "^4.0"
     },
     "autoload-dev": {
@@ -30,34 +16,8 @@
             "Tests\\": "tests/"
         }
     },
-    "scripts": {
-        "post-autoload-dump": [
-            "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump"
-        ],
-        "post-root-package-install": [
-            "@php -r \"file_exists('.env') || copy('.env.example', '.env');\""
-        ],
-        "post-create-project-cmd": [
-            "@php artisan key:generate --ansi"
-        ]
-    },
-    "extra": {
-        "laravel": {
-            "dont-discover": []
-        }
-    },
     "config": {
-        "optimize-autoloader": true,
-        "platform": {
-            "php": "8.2.0"
-        },
         "preferred-install": "dist",
-        "sort-packages": true,
-        "allow-plugins": {
-            "pestphp/pest-plugin": true,
-            "php-http/discovery": true
-        }
-    },
-    "minimum-stability": "stable",
-    "prefer-stable": true
+        "sort-packages": true
+    }
 }
