@@ -8,7 +8,7 @@ O workflow `CI` roda tudo abaixo e não usa a AWS.
 |---|---|
 | PHP | Teste de rota, PHPStan nível 8, PHPCS ou pacote com falha conhecida |
 | Chart, Terraform e workflows | Manifesto fora do esquema, valor perigoso aceito, plano do Terraform com erro, configuração insegura |
-| Imagem | Rota que não responde ou vulnerabilidade alta ou crítica com correção disponível, em amd64 e arm64 |
+| Imagem | Rota que não responde, métrica que some com o PHP ocupado, desligamento que corta pedido, ou vulnerabilidade alta ou crítica com correção disponível, em amd64 e arm64 |
 | Ponta a ponta em cluster | Qualquer teste da bateria |
 
 ## Bateria ponta a ponta
@@ -29,6 +29,7 @@ O workflow `CI` roda tudo abaixo e não usa a AWS.
 | `no_drenado` | Esvaziar um nó não causa erro |
 | `escala` | CPU alta cria pods |
 | `alerta` | Fila no PHP dispara o alerta |
+| `gitops` | O Argo CD instala do GitHub, entrega uma versão aos poucos com zero erro e recria um recurso apagado à mão |
 
 As versões com defeito estão em `tests/imagens/Dockerfile`.
 
@@ -36,4 +37,3 @@ As versões com defeito estão em `tests/imagens/Dockerfile`.
 
 - Nada da AWS: Auto Mode, balanceador, IAM, latência entre zonas.
 - Desempenho máximo. Não há número publicado; a máquina do CI varia.
-- A sincronização pelo Argo CD, que tem só o esquema conferido.

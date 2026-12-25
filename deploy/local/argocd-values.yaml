@@ -1,0 +1,8 @@
+# Só o que sincroniza: sem login externo, avisos e geradores.
+dex: {enabled: false}
+notifications: {enabled: false}
+applicationSet: {replicas: 0}
+configs:
+  cm:
+    # Padrão: 120s. Menor aqui para o teste não esperar.
+    timeout.reconciliation: 30s

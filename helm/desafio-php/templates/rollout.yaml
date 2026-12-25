@@ -43,16 +43,19 @@ metadata:
 spec:
   metrics:
     - name: taxa-de-sucesso
-      initialDelay: 20s
+      # Tempo para as primeiras medidas chegarem ao Prometheus.
+      initialDelay: 30s
       interval: 10s
       failureLimit: 1
-      # Sem tráfego não há medida; isso não aprova nem reprova.
-      successCondition: len(result) == 0 || isNaN(result[0]) || result[0] >= {{ .Values.canary.minSuccessRate }}
+      successCondition: len(result) > 0 && result[0] >= {{ .Values.canary.minSuccessRate }}
+      failureCondition: len(result) > 0 && result[0] < {{ .Values.canary.minSuccessRate }}
+      # Sem medida, a entrega para e espera uma pessoa: silêncio não é aprovação.
+      inconclusiveLimit: 2
       provider:
         prometheus:
           address: {{ .Values.canary.prometheusAddress }}
           query: |
-            sum(rate(traefik_service_requests_total{service=~"{{ .Release.Namespace }}-{{ include "app.fullname" . }}-canary-.*",code!~"5.."}[1m]))
+            sum(rate(traefik_service_requests_total{service=~".+-svc-{{ .Release.Namespace }}-{{ include "app.fullname" . }}-canary-[0-9]+@.+",code!~"5.."}[1m]))
             /
-            sum(rate(traefik_service_requests_total{service=~"{{ .Release.Namespace }}-{{ include "app.fullname" . }}-canary-.*"}[1m]))
+            sum(rate(traefik_service_requests_total{service=~".+-svc-{{ .Release.Namespace }}-{{ include "app.fullname" . }}-canary-[0-9]+@.+"}[1m]))
 {{- end }}

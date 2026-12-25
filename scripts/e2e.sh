@@ -13,22 +13,32 @@ APP=desafio
 OUT=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$OUT"' EXIT
 
-ALL=(instala rotas isolamento metricas entrega_boa entrega_com_erro entrega_quebrada pod_apagado php_encerrado no_drenado escala alerta)
+ALL=(instala rotas isolamento metricas entrega_boa entrega_com_erro entrega_quebrada pod_apagado php_encerrado no_drenado escala alerta gitops)
 
 log() { echo "   $*"; }
 fail() { echo "   FALHOU: $*" >&2; return 1; }
 
 deploy() { # imagem [opções do helm]
     local tag=$1; shift
-    helm upgrade --install "$APP" helm/desafio-php --namespace "$NS" \
+    # O Argo Rollouts também muda o Service e o HTTPRoute. Com --server-side, o Helm
+    # recusaria a atualização por conflito de dono.
+    helm upgrade --install "$APP" helm/desafio-php --server-side=false --namespace "$NS" \
         --values deploy/local/values.yaml --set image.tag="$tag" "$@" > /dev/null
+}
+
+ready_pod() { # um pod pronto que não está saindo
+    kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{$n := .metadata.name}}{{range .status.conditions}}{{if and (eq .type "Ready") (eq .status "True")}}{{$n}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' | head -1
 }
 
 phase() { kubectl -n "$NS" get rollout "$APP" -o jsonpath='{.status.phase}'; }
 weight() { kubectl -n "$NS" get httproute "$APP" -o jsonpath='{.spec.rules[0].backendRefs[1].weight}'; }
 served() { curl -fsS -m 5 "$URL/" | grep -o '"version":"[^"]*"' | cut -d'"' -f4; }
 
-wait_phase() { # fase segundos
+wait_ready_pod() { # um pod pronto que não está saindo
+    kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{$n := .metadata.name}}{{range .status.conditions}}{{if and (eq .type "Ready") (eq .status "True")}}{{$n}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' | head -1
+}
+
+phase() { # fase segundos
     local i
     for ((i = 0; i < $2; i += 2)); do
         # O controlador precisa ter visto a última mudança antes de a fase valer.
@@ -94,7 +104,8 @@ isolamento() { # a política de rede separa o serviço do resto do cluster
         --command -- sh -c "$probe; true")
     [ "$seen" = controle ] || fail "outro namespace alcançou o serviço: $seen"
     local pod
-    pod=$(kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o name | head -1)
+    pod=pod/$(ready_pod)
+    # shellcheck disable=SC2016 # é código PHP
     kubectl -n "$NS" exec "$pod" -c php -- php -r \
         'exit(@stream_socket_client("tcp://" . getenv("KUBERNETES_SERVICE_HOST") . ":443", $e, $m, 3) === false && @stream_socket_client("tcp://1.1.1.1:443", $e, $m, 3) === false ? 0 : 1);' \
         || fail "o serviço conseguiu abrir conexão para fora"
@@ -103,12 +114,14 @@ isolamento() { # a política de rede separa o serviço do resto do cluster
 
 metricas() {
     for _ in $(seq 30); do
-        if prometheus "app_info{namespace=\"$NS\"}" | grep -q version \
-            && prometheus "traefik_service_requests_total{service=~\"$NS-$APP-.*\"}" | grep -q service; then
+        if prometheus "phpfpm_up{namespace=\"$NS\"}" | grep -q phpfpm_up \
+            && prometheus "traefik_service_requests_total{service=~\".+-svc-$NS-$APP-.+\"}" | grep -q service; then
             return 0
         fi
         sleep 3
     done
+    prometheus 'up' || true
+    prometheus 'count by (service) (traefik_service_requests_total)' || true
     fail "o Prometheus não tem as métricas do serviço"
 }
 
@@ -149,14 +162,14 @@ entrega_quebrada() { # erro de sintaxe: nunca fica pronta, nunca recebe tráfego
 pod_apagado() {
     load pod 40s 0 & local pid=$!
     sleep 5
-    kubectl -n "$NS" delete "$(kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o name | head -1)" --wait=false > /dev/null
+    kubectl -n "$NS" delete pod "$(ready_pod)" --wait=false > /dev/null
     result pod $pid
     wait_phase Healthy 120
 }
 
 php_encerrado() { # o PHP de um pod cai sem aviso; o pod tem de sair e voltar sozinho
     local pod before
-    pod=$(kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o name | head -1)
+    pod=pod/$(ready_pod)
     before=$(kubectl -n "$NS" get "$pod" -o jsonpath='{.status.containerStatuses[?(@.name=="php")].restartCount}')
     load php 40s 0.05 & local pid=$!
     sleep 5
@@ -203,6 +216,48 @@ alerta() { # fila no PHP dispara o alerta
         sleep 2
     done
     fail "o alerta de fila não disparou"
+}
+
+gitops() { # o Argo CD instala a partir do GitHub, entrega uma versão e desfaz mudança manual
+    local revision=${GIT_REVISION:-$(git rev-parse HEAD)}
+    app() { kubectl -n argocd get application desafio-php -o jsonpath="$1"; }
+    synced() { # segundos
+        local i
+        for ((i = 0; i < $1; i += 3)); do
+            [ "$(app '{.status.sync.status}/{.status.health.status}')" = Synced/Healthy ] && return 0
+            sleep 3
+        done
+        app '{.status}'; echo
+        fail "o Argo CD não chegou a Synced/Healthy"
+    }
+    release() { # imagem: troca só a revisão e os valores do arquivo de produção
+        kubectl patch --local -f deploy/argocd/application.yaml --type merge -o yaml -p "{\"spec\":{\"source\":{
+            \"targetRevision\":\"$revision\",\"helm\":{\"valueFiles\":[\"../../deploy/local/values.yaml\"],
+            \"parameters\":[{\"name\":\"image.tag\",\"value\":\"$1\"}]}}}}" | kubectl apply -f - > /dev/null
+    }
+
+    helm uninstall "$APP" --namespace "$NS" --wait > /dev/null
+    kubectl -n "$NS" wait --for=delete pod -l app.kubernetes.io/instance="$APP" --timeout=120s > /dev/null
+    release v1
+    synced 180
+    for _ in $(seq 30); do [ "$(served 2>/dev/null)" = v1 ] && break; sleep 2; done
+
+    load gitops 170s 0 & local pid=$!
+    sleep 5; release v2
+    local top=0 now
+    for _ in $(seq 150); do
+        now=$(weight); [ "$now" -gt "$top" ] && top=$now
+        [ "$(served)" = v2 ] && [ "$(phase)" = Healthy ] && [ "$now" = 0 ] && [ "$top" -gt 0 ] && break
+        sleep 1
+    done
+    [ "$top" -ge 50 ] || fail "o Argo CD atropelou a divisão de tráfego (máximo de $top%)"
+    result gitops $pid
+    synced 60
+    [ "$(served)" = v2 ] || fail "a v2 não assumiu"
+
+    kubectl -n "$NS" delete pdb "$APP" > /dev/null
+    for _ in $(seq 30); do kubectl -n "$NS" get pdb "$APP" > /dev/null 2>&1 && return 0; sleep 2; done
+    fail "o Argo CD não recriou o recurso apagado à mão"
 }
 
 [ $# -gt 0 ] || set -- "${ALL[@]}"

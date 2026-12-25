@@ -30,6 +30,10 @@ case "${1:-}" in
             --repo https://argoproj.github.io/argo-helm \
             --namespace argo-rollouts --create-namespace \
             --values deploy/local/rollouts-values.yaml --wait --timeout 10m
+        helm upgrade --install argocd argo-cd --version 10.20.14 \
+            --repo https://argoproj.github.io/argo-helm \
+            --namespace argocd --create-namespace \
+            --values deploy/local/argocd-values.yaml --wait --timeout 10m
         kubectl -n kube-system wait --for=create gateway/traefik-gateway --timeout 5m
         kubectl -n kube-system wait --for=condition=Programmed gateway/traefik-gateway --timeout 5m
         echo "Pronto. export KUBECONFIG=$KUBECONFIG"

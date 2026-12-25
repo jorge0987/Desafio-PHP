@@ -75,17 +75,6 @@ final class RoutesTest extends TestCase
         self::assertSame(PHP_VERSION, $json['php']);
     }
 
-    public function testMetricsUseThePrometheusFormat(): void
-    {
-        [$status, $body] = self::request('/metrics');
-
-        self::assertSame(200, $status);
-        self::assertStringContainsString('version="1.2.3\"x"', $body);
-        foreach (explode("\n", trim($body)) as $line) {
-            self::assertMatchesRegularExpression('/^(# (HELP|TYPE) \S+ .+|[a-z_]+(\{.*\})? \d+)$/', $line);
-        }
-    }
-
     public function testStressIsOffByDefault(): void
     {
         self::assertSame(404, self::request('/stress')[0]);

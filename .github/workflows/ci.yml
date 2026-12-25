@@ -87,12 +87,8 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -t desafio-php:local app
-      - name: As rotas respondem
-        run: |
-          docker compose -f app/docker-compose.yml up -d --no-build --wait
-          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8081/ready
-          docker run --rm --network host -v "$PWD/tests/k6:/k6:ro" grafana/k6:2.4.0 run --quiet /k6/smoke.js
-          docker compose -f app/docker-compose.yml down
+      - name: Rotas, saturação e desligamento
+        run: scripts/check-image.sh
       - name: Vulnerabilidades com correção disponível
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -114,6 +110,9 @@ jobs:
           echo "$PWD/.bin" >> "$GITHUB_PATH"
       - run: scripts/cluster.sh up
       - run: scripts/e2e.sh
+        env:
+          # O Argo CD do teste lê o chart deste commit, direto do GitHub.
+          GIT_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Estado do cluster
         if: failure()
         run: |

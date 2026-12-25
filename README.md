@@ -1,6 +1,6 @@
 # Desafio-PHP
 
-Projeto de estudo: um serviço PHP pequeno, com uma implantação cloud native completa e testada de ponta a ponta em cluster local.
+Projeto de estudo: um serviço PHP pequeno, com uma implantação cloud native testada de ponta a ponta em cluster local.
 
 > **Não há ambiente na AWS.** O Terraform está escrito e testado com um provedor simulado, mas não foi aplicado a partir desta versão.
 
@@ -13,7 +13,7 @@ Projeto de estudo: um serviço PHP pequeno, com uma implantação cloud native c
 | Chart Helm | `helm/desafio-php` | Esquema do Kubernetes e instalação em cluster |
 | Entrega progressiva (Argo Rollouts) | `helm/desafio-php/templates/rollout.yaml` | Versão boa, versão com erro e versão quebrada, sob carga |
 | Métricas, SLO e alertas | `helm/desafio-php/templates/monitoring.yaml` | Coleta e disparo de alerta em cluster |
-| GitOps (Argo CD) | `deploy/argocd` | Esquema conferido |
+| GitOps (Argo CD) | `deploy/argocd` | Instala do GitHub, entrega versão e desfaz mudança manual em cluster |
 | EKS 1.37 em Terraform | `terraform/` | `terraform test`, sem conta na AWS |
 
 ## Rodar
@@ -26,7 +26,7 @@ curl http://localhost:8080/          # versão, PHP e pod
 curl http://localhost:8081/metrics   # porta interna: métricas do PHP-FPM
 ```
 
-O cluster completo, com Gateway, Prometheus e Argo Rollouts (Linux, cerca de 3 GB de memória):
+O cluster completo, com Gateway, Prometheus e Argo Rollouts (Linux, cerca de 4 GB de memória):
 
 ```bash
 scripts/tools.sh                     # ferramentas em .bin/, com SHA-256 conferido

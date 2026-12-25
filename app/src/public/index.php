@@ -26,11 +26,6 @@ switch ($path) {
         respond(['status' => 'healthy']);
         break;
 
-    case '/metrics':
-        header('Content-Type: text/plain; version=0.0.4; charset=utf-8');
-        echo metrics();
-        break;
-
     case '/stress':
         // Desligada por padrão: qualquer pessoa poderia usá-la para derrubar o serviço.
         if (env('STRESS_ENABLED', 'false') !== 'true') {

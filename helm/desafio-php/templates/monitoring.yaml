@@ -1,6 +1,6 @@
 {{- if .Values.monitoring.enabled }}
 {{- $name := include "app.fullname" . }}
-{{- $service := printf "%s-%s-.*" .Release.Namespace $name }}
+{{- $service := printf ".+-svc-%s-%s(-canary)?-[0-9]+@.+" .Release.Namespace $name }}
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
@@ -57,7 +57,7 @@ spec:
             summary: Pedidos esperam por um processo livre do PHP em {{ "{{ $labels.pod }}" }}.
             runbook_url: https://github.com/jorge0987/Desafio-PHP/blob/main/docs/RUNBOOK.md#fila-no-php
         - alert: DesafioPhpSemMetricas
-          expr: absent(app_info{namespace="{{ .Release.Namespace }}",pod=~"{{ $name }}-.*"})
+          expr: absent(phpfpm_up{namespace="{{ .Release.Namespace }}",pod=~"{{ $name }}-.*"})
           for: 2m
           labels: {severity: critical}
           annotations:
