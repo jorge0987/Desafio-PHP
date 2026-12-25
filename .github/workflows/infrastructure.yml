@@ -64,7 +64,7 @@ jobs:
           DESTROY: ${{ inputs.action == 'destroy' && '-destroy' || '' }}
         run: |
           terraform -chdir=terraform init -backend-config="bucket=$BUCKET" -lockfile=readonly
-          terraform -chdir=terraform plan $DESTROY
+          terraform -chdir=terraform plan ${DESTROY:+"$DESTROY"}
 
   # O ambiente aws-apply precisa de revisor obrigatório: a aprovação é a leitura do plano acima.
   apply:
@@ -92,4 +92,4 @@ jobs:
           DESTROY: ${{ inputs.action == 'destroy' && '-destroy' || '' }}
         run: |
           terraform -chdir=terraform init -backend-config="bucket=$BUCKET" -lockfile=readonly
-          terraform -chdir=terraform apply -auto-approve $DESTROY
+          terraform -chdir=terraform apply -auto-approve ${DESTROY:+"$DESTROY"}

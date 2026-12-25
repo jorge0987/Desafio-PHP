@@ -93,7 +93,6 @@ isolamento() { # a política de rede separa o serviço do resto do cluster
     seen=$(kubectl run "sonda-$RANDOM" -n default --rm -i --quiet --restart=Never --image=rancher/mirrored-library-busybox:1.37.0 \
         --command -- sh -c "$probe; true")
     [ "$seen" = controle ] || fail "outro namespace alcançou o serviço: $seen"
-    if kubectl -n "$NS" exec "deploy/$APP" -c php -- true 2>/dev/null; then :; fi
     local pod
     pod=$(kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o name | head -1)
     kubectl -n "$NS" exec "$pod" -c php -- php -r \
@@ -216,6 +215,8 @@ for name in "$@"; do
     if [[ " ${ALL[*]} " != *" $name "* ]]; then echo "teste desconhecido: $name" >&2; exit 1; fi
     set +e; (set -e; "$name"); status=$?; set -e
     if [ $status -eq 0 ]; then echo "   ok ($((SECONDS - start))s)"; else failed+=("$name"); fi
+    # Sem instalação, os outros testes só repetiriam o mesmo erro.
+    if [ "$name" = instala ] && [ $status -ne 0 ]; then break; fi
 done
 
 echo
