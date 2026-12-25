@@ -1,6 +1,6 @@
 # Da máquina local à AWS
 
-**Nada disto foi aplicado.** O plano do Terraform é testado com um provedor simulado, o que confere a lógica, não a resposta da AWS. Criar o cluster gera cobrança por hora, mesmo sem uso.
+**Nada desta versão foi aplicado.** O plano do Terraform é testado com um provedor simulado, o que confere a lógica, não a resposta da AWS. Criar o cluster gera cobrança por hora, mesmo sem uso.
 
 ## 1. Preparar a conta (uma vez, por uma pessoa)
 

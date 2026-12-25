@@ -39,7 +39,8 @@ scripts/cluster.sh down
 ## Publicar uma versão
 
 1. Crie a tag `vX.Y.Z`. O workflow **Release** repete todos os testes, publica a imagem e o chart no GitHub Container Registry e assina a imagem.
-2. Ponha a versão e o digest em `deploy/argocd/values.yaml`, por PR. O Argo CD aplica, e a versão nova recebe 5%, 25% e 50% do tráfego antes de assumir.
+2. Na primeira vez, torne públicos os pacotes `desafio-php` e `charts/desafio-php` na sua conta do GitHub. Eles nascem privados, e o cluster não tem senha para baixá-los.
+3. Ponha a versão e o digest em `deploy/argocd/values.yaml`, por PR. O Argo CD aplica, e a versão nova recebe 5%, 25% e 50% do tráfego antes de assumir.
 
 ## Falta fazer
 

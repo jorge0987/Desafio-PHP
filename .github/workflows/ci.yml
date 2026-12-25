@@ -46,7 +46,7 @@ jobs:
       - run: composer audit
 
   manifestos:
-    name: Chart, Terraform e workflows
+    name: Chart e workflows
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -54,19 +54,11 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          scripts/tools.sh actionlint helm kubeconform shellcheck terraform
+          scripts/tools.sh actionlint helm kubeconform shellcheck
           echo "$PWD/.bin" >> "$GITHUB_PATH"
       - run: actionlint
       - run: shellcheck scripts/*.sh
       - run: scripts/check-chart.sh
-      - name: Terraform
-        run: |
-          terraform fmt -check -recursive terraform
-          for dir in terraform terraform/bootstrap; do
-            terraform -chdir="$dir" init -backend=false -input=false -lockfile=readonly
-            terraform -chdir="$dir" validate
-            terraform -chdir="$dir" test
-          done
       - name: Configurações inseguras
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -76,6 +68,28 @@ jobs:
           exit-code: '1'
           trivyignores: .trivyignore
           skip-dirs: tests/imagens,**/.terraform
+
+  terraform:
+    name: Terraform (${{ matrix.dir }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [terraform, terraform/bootstrap]
+    env:
+      DIR: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          scripts/tools.sh terraform
+          echo "$PWD/.bin" >> "$GITHUB_PATH"
+      - run: terraform -chdir="$DIR" fmt -check -recursive
+      - run: terraform -chdir="$DIR" init -backend=false -input=false -lockfile=readonly
+      - run: terraform -chdir="$DIR" validate
+      - run: terraform -chdir="$DIR" test
 
   imagem:
     name: Imagem (${{ matrix.arch }})
@@ -103,9 +117,20 @@ jobs:
           exit-code: '1'
 
   cluster:
-    name: Ponta a ponta em cluster
+    name: Cluster (${{ matrix.name }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Um cluster por parte. Somadas, as partes têm todos os testes de scripts/e2e.sh.
+        include:
+          - name: entrega boa e falhas
+            tests: instala rotas isolamento metricas entrega_boa pod_apagado php_encerrado no_drenado
+          - name: entregas ruins
+            tests: instala metricas entrega_com_erro entrega_quebrada
+          - name: escala, alerta e GitOps
+            tests: instala metricas escala alerta gitops
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,8 +139,11 @@ jobs:
           scripts/tools.sh helm k3d k6 kubectl
           echo "$PWD/.bin" >> "$GITHUB_PATH"
       - run: scripts/cluster.sh up
-      - run: scripts/e2e.sh
+      - run: |
+          read -ra tests <<< "$TESTS"
+          scripts/e2e.sh "${tests[@]}"
         env:
+          TESTS: ${{ matrix.tests }}
           # O Argo CD do teste lê o chart deste commit, direto do GitHub.
           GIT_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Estado do cluster
