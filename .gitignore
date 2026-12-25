@@ -50,5 +50,5 @@ kubeconfig
 benchmarks/results/*.json
 !benchmarks/results/.gitkeep
 
-# Interview materials (keep local only)
-INTERVIEW-HIGHLIGHTS.md
+# Notas locais
+*-HIGHLIGHTS.md
