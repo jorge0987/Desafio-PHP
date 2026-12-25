@@ -1,0 +1,159 @@
+name: CI
+
+# Nada aqui usa a AWS nem publica imagem.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Toda segunda: acha vulnerabilidade nova em imagem que não mudou.
+    - cron: '0 9 * * 1'
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  php:
+    name: PHP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.5'
+          coverage: none
+      - run: composer validate --strict
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/composer
+          key: composer-${{ hashFiles('app/composer.lock') }}
+      # O GitHub às vezes limita os downloads (429).
+      - run: composer install --no-progress || (sleep 60 && composer install --no-progress)
+      - run: vendor/bin/phpcs --standard=PSR12 src tests
+      - run: vendor/bin/phpstan analyse src tests --level=8
+      - run: vendor/bin/phpunit tests
+      - run: composer audit
+
+  manifestos:
+    name: Chart e workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          scripts/tools.sh actionlint helm kubeconform shellcheck
+          echo "$PWD/.bin" >> "$GITHUB_PATH"
+      - run: actionlint
+      - run: shellcheck scripts/*.sh
+      - run: scripts/check-chart.sh
+      - run: scripts/check-queries.sh
+      - name: Configurações inseguras
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          trivyignores: .trivyignore
+          skip-dirs: tests/imagens,**/.terraform
+
+  terraform:
+    name: Terraform (${{ matrix.dir }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [terraform, terraform/bootstrap]
+    env:
+      DIR: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          scripts/tools.sh terraform
+          echo "$PWD/.bin" >> "$GITHUB_PATH"
+      - run: terraform -chdir="$DIR" fmt -check -recursive
+      - run: terraform -chdir="$DIR" init -backend=false -input=false -lockfile=readonly
+      - run: terraform -chdir="$DIR" validate
+      - run: terraform -chdir="$DIR" test
+
+  imagem:
+    name: Imagem (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t desafio-php:local app
+      - name: Rotas, saturação e desligamento
+        run: scripts/check-image.sh
+      - name: Vulnerabilidades com correção disponível
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: desafio-php:local
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+  cluster:
+    name: Cluster (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Um cluster por parte. Somadas, as partes têm todos os testes de scripts/e2e.sh.
+        include:
+          - name: entrega boa e falhas
+            tests: instala rotas isolamento metricas entrega_boa pod_apagado php_encerrado no_drenado
+          - name: entregas ruins
+            tests: instala metricas entrega_com_erro entrega_quebrada
+          - name: escala, alerta e GitOps
+            tests: instala metricas escala alerta gitops
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          scripts/tools.sh helm k3d k6 kubectl
+          echo "$PWD/.bin" >> "$GITHUB_PATH"
+      - run: scripts/cluster.sh up
+        env:
+          ARGOCD: ${{ contains(matrix.tests, 'gitops') }}
+      - run: |
+          read -ra tests <<< "$TESTS"
+          scripts/e2e.sh "${tests[@]}"
+        env:
+          TESTS: ${{ matrix.tests }}
+          # O Argo CD do teste lê o chart deste commit, direto do GitHub.
+          GIT_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Estado do cluster
+        if: failure()
+        run: |
+          export KUBECONFIG=$PWD/.kube/desafio-php
+          kubectl get pods -A -o wide
+          kubectl -n desafio-php describe rollout,httproute,analysisrun
+          kubectl -n desafio-php get events --sort-by=.lastTimestamp | tail -50
+          kubectl -n argo-rollouts logs deploy/argo-rollouts --tail=100

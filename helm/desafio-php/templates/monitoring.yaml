@@ -1,0 +1,83 @@
+{{- if .Values.monitoring.enabled }}
+{{- $name := include "app.fullname" . }}
+{{- $service := printf ".+-svc-%s-%s(-canary)?-[0-9]+@.+" .Release.Namespace $name }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ $name }}
+  labels: {{- include "app.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "app.selectorLabels" . | nindent 6 }}
+  podMetricsEndpoints:
+    - port: internal
+      path: /metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $name }}
+  labels: {{- include "app.labels" . | nindent 4 }}
+spec:
+  groups:
+    # SLO: 99,9% das respostas sem erro 5xx, em 30 dias.
+    - name: {{ $name }}.slo
+      rules:
+        {{- range list "5m" "30m" "1h" "6h" }}
+        - record: desafio_php:erros:taxa{{ . }}
+          expr: |
+            sum(rate(traefik_service_requests_total{service=~"{{ $service }}",code=~"5.."}[{{ . }}]))
+            / sum(rate(traefik_service_requests_total{service=~"{{ $service }}"}[{{ . }}]))
+          labels: {release: {{ $name }}}
+        {{- end }}
+        - alert: DesafioPhpErrosAltos
+          expr: |
+            desafio_php:erros:taxa1h{release="{{ $name }}"} > 14.4 * 0.001
+            and desafio_php:erros:taxa5m{release="{{ $name }}"} > 14.4 * 0.001
+          labels: {severity: critical}
+          annotations:
+            summary: Neste ritmo, a margem de erro do mês acaba em 2 dias.
+            runbook_url: https://github.com/jorge0987/Desafio-PHP/blob/main/docs/RUNBOOK.md#erros-altos
+        - alert: DesafioPhpErrosPersistentes
+          expr: |
+            desafio_php:erros:taxa6h{release="{{ $name }}"} > 6 * 0.001
+            and desafio_php:erros:taxa30m{release="{{ $name }}"} > 6 * 0.001
+          labels: {severity: warning}
+          annotations:
+            summary: Neste ritmo, a margem de erro do mês acaba em 5 dias.
+            runbook_url: https://github.com/jorge0987/Desafio-PHP/blob/main/docs/RUNBOOK.md#erros-altos
+    - name: {{ $name }}.saturacao
+      rules:
+        - alert: DesafioPhpFila
+          expr: max by (pod) (phpfpm_listen_queue{namespace="{{ .Release.Namespace }}",pod=~"{{ $name }}-.*"}) > 0
+          for: 2m
+          labels: {severity: warning}
+          annotations:
+            summary: Pedidos esperam por um processo livre do PHP em {{ "{{ $labels.pod }}" }}.
+            runbook_url: https://github.com/jorge0987/Desafio-PHP/blob/main/docs/RUNBOOK.md#fila-no-php
+        - alert: DesafioPhpSemMetricas
+          expr: absent(phpfpm_up{namespace="{{ .Release.Namespace }}",pod=~"{{ $name }}-.*"})
+          for: 2m
+          labels: {severity: critical}
+          annotations:
+            summary: Nenhum pod do serviço entrega métricas.
+            runbook_url: https://github.com/jorge0987/Desafio-PHP/blob/main/docs/RUNBOOK.md#sem-métricas
+    {{- if .Values.canary.enabled }}
+    - name: {{ $name }}.entrega
+      rules:
+        # O namespace vira "exported_namespace" quando a coleta usa um ServiceMonitor.
+        - alert: DesafioPhpEntregaParada
+          expr: |
+            max(
+              rollout_info{name="{{ $name }}",namespace="{{ .Release.Namespace }}",phase!="Healthy"}
+              or rollout_info{name="{{ $name }}",exported_namespace="{{ .Release.Namespace }}",phase!="Healthy"}
+            ) > 0
+          # Mais do que uma entrega normal leva.
+          for: {{ add (mul (len .Values.canary.steps) .Values.canary.stepSeconds) .Values.canary.progressDeadlineSeconds }}s
+          labels: {severity: warning}
+          annotations:
+            summary: A última entrega não terminou. Ela foi revertida ou espera uma decisão.
+            runbook_url: https://github.com/jorge0987/Desafio-PHP/blob/main/docs/RUNBOOK.md#entrega-parada
+    {{- end }}
+{{- end }}

@@ -1,0 +1,21 @@
+# Valores do cluster local e do teste ponta a ponta.
+image:
+  repository: desafio-php
+route:
+  gateway: {name: traefik-gateway, namespace: kube-system}
+networkPolicy:
+  gatewayNamespace: kube-system
+monitoring:
+  enabled: true
+canary:
+  enabled: true
+  steps: [20, 50]
+  stepSeconds: 40
+php:
+  stressEnabled: true
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 384Mi}
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 6

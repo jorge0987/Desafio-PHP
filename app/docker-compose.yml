@@ -1,17 +1,21 @@
-# Desenvolvimento local: a mesma imagem do deploy, com o Prometheus lendo /metrics.
+# Ambiente local: os mesmos dois contêineres do pod, dividindo a rede.
 services:
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile.k8s
+  nginx:
+    image: nginxinc/nginx-unprivileged:1.30-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
+    command: [nginx, -c, /etc/app/nginx.conf, -g, daemon off;]
+    read_only: true
+    tmpfs: [/tmp]
     ports:
-      - "8080:8080"
-
-  prometheus:
-    image: quay.io/prometheus/prometheus:v3.17.0
+      - "127.0.0.1:${PORT:-8080}:8080"
+      - "127.0.0.1:${INTERNAL_PORT:-8081}:8081"
     volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-    ports:
-      - "127.0.0.1:9090:9090"
-    depends_on:
-      - app
+      - ../helm/desafio-php/files/nginx.conf:/etc/app/nginx.conf:ro
+
+  php:
+    build: .
+    image: desafio-php:local
+    environment:
+      STRESS_ENABLED: "true"
+    network_mode: service:nginx
+    read_only: true
+    tmpfs: [/tmp]

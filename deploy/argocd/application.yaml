@@ -1,0 +1,35 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: desafio-php
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/jorge0987/Desafio-PHP.git
+    targetRevision: main
+    path: helm/desafio-php
+    helm:
+      releaseName: desafio
+      valueFiles: [../../deploy/argocd/values.yaml]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: desafio-php
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+    # Sem ServerSideApply: o Argo Rollouts divide com o chart a posse do Service e do HTTPRoute.
+    syncOptions: [CreateNamespace=true, RespectIgnoreDifferences=true]
+  ignoreDifferences:
+    # O Argo Rollouts muda os pesos durante a entrega e zera o Deployment de referência.
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      jqPathExpressions: ['.spec.rules[].backendRefs[].weight']
+    - group: apps
+      kind: Deployment
+      jsonPointers: [/spec/replicas]
+    - group: argoproj.io
+      kind: Rollout
+      jsonPointers: [/spec/replicas]

@@ -1,78 +1,71 @@
-# Input Variables
-variable "aws_region" {
-  description = "AWS region for resources"
+variable "name" {
+  description = "Nome do cluster e prefixo dos recursos. Os papéis do CI só alcançam este prefixo."
+  type        = string
+  default     = "desafio-php"
+}
+
+variable "region" {
+  description = "Região da AWS."
   type        = string
   default     = "us-east-1"
 }
 
-variable "environment" {
-  description = "Environment name"
+variable "kubernetes_version" {
+  description = "Versão do EKS. A 1.37 tem suporte padrão até 01/12/2027."
   type        = string
-  default     = "demo"
-}
-
-variable "project_name" {
-  description = "Project name for resource naming"
-  type        = string
-  default     = "laravel-eks"
-}
-
-variable "cluster_name" {
-  description = "EKS cluster name"
-  type        = string
-  default     = "laravel-demo"
-}
-
-variable "cluster_version" {
-  description = "Kubernetes version"
-  type        = string
-  default     = "1.30"
+  default     = "1.37"
 }
 
 variable "vpc_cidr" {
-  description = "CIDR block for VPC"
+  description = "Faixa de endereços da VPC."
   type        = string
   default     = "10.0.0.0/16"
 }
 
-variable "node_group_instance_types" {
-  description = "EC2 instance types for EKS node group"
+variable "high_availability_nat" {
+  description = "Um NAT Gateway por zona. Desligado, usa um só: custa menos, mas a queda da zona dele corta a saída das outras."
+  type        = bool
+  default     = false
+}
+
+variable "api_allowed_cidrs" {
+  description = "Redes que acessam a API do cluster pela internet. Vazio: só de dentro da VPC."
   type        = list(string)
-  default     = ["t3.medium"]
+  default     = []
+
+  validation {
+    condition     = alltrue([for cidr in var.api_allowed_cidrs : can(cidrhost(cidr, 0)) && tonumber(split("/", cidr)[1]) >= 16])
+    error_message = "Use redes válidas de /16 ou menores. A API do cluster não pode ficar aberta para a internet."
+  }
 }
 
-variable "node_group_desired_size" {
-  description = "Desired number of nodes"
-  type        = number
-  default     = 2
+variable "admin_role_arns" {
+  description = "Papéis do IAM com acesso de administrador ao cluster."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.admin_role_arns) > 0 && alltrue([for arn in var.admin_role_arns : can(regex("^arn:aws:iam::[0-9]{12}:role/", arn))])
+    error_message = "Informe ao menos um papel do IAM. Sem ele, ninguém entra no cluster."
+  }
 }
 
-variable "node_group_max_size" {
-  description = "Maximum number of nodes"
-  type        = number
-  default     = 5
+variable "permissions_boundary_arn" {
+  description = "Limite de permissões dos papéis criados aqui. Vem de terraform/bootstrap."
+  type        = string
 }
 
-variable "node_group_min_size" {
-  description = "Minimum number of nodes"
-  type        = number
-  default     = 1
-}
-
-variable "node_group_disk_size" {
-  description = "Node group disk size in GB"
-  type        = number
-  default     = 20
-}
-
-variable "enable_alb_controller" {
-  description = "Enable AWS Load Balancer Controller"
+variable "deletion_protection" {
+  description = "Impede apagar o cluster. Para destruir, aplique antes com false."
   type        = bool
   default     = true
 }
 
-variable "use_spot_instances" {
-  description = "Use spot instances for cost optimization"
-  type        = bool
-  default     = true
+variable "monthly_budget_usd" {
+  description = "Gasto mensal, em dólares, que dispara o alerta."
+  type        = number
+}
+
+variable "budget_email" {
+  description = "Quem recebe o alerta de gasto."
+  type        = string
 }

@@ -1,0 +1,68 @@
+{{- if .Values.canary.enabled }}
+{{- if not .Values.route.enabled }}{{ fail "canary.enabled precisa de route.enabled" }}{{ end }}
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ include "app.fullname" . }}
+  labels: {{- include "app.labels" . | nindent 4 }}
+spec:
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: {{ .Values.canary.progressDeadlineSeconds }}
+  progressDeadlineAbort: true
+  workloadRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "app.fullname" . }}
+    scaleDown: onsuccess
+  strategy:
+    canary:
+      stableService: {{ include "app.fullname" . }}
+      canaryService: {{ include "app.fullname" . }}-canary
+      maxUnavailable: 0
+      maxSurge: 1
+      # Zero de propósito. Com espera, o Argo Rollouts 1.11 deixa no ReplicaSet revertido uma
+      # anotação que desliga o progressDeadlineAbort de todas as entregas seguintes.
+      abortScaleDownDelaySeconds: 0
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI:
+            httpRoute: {{ include "app.fullname" . }}
+            namespace: {{ .Release.Namespace }}
+      analysis:
+        startingStep: 1
+        templates:
+          - templateName: {{ include "app.fullname" . }}
+      steps:
+        {{- range .Values.canary.steps }}
+        - setWeight: {{ . }}
+        - pause: {duration: {{ $.Values.canary.stepSeconds }}s}
+        {{- end }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ include "app.fullname" . }}
+  labels: {{- include "app.labels" . | nindent 4 }}
+spec:
+  metrics:
+    - name: taxa-de-sucesso
+      # Tempo para as primeiras medidas chegarem ao Prometheus.
+      initialDelay: 30s
+      interval: 10s
+      failureLimit: 1
+      successCondition: len(result) > 0 && result[0] >= {{ .Values.canary.minSuccessRate }}
+      failureCondition: len(result) > 0 && result[0] < {{ .Values.canary.minSuccessRate }}
+      # Sem medida, a entrega para e espera uma pessoa: silêncio não é aprovação.
+      inconclusiveLimit: 2
+      provider:
+        prometheus:
+          address: {{ .Values.canary.prometheusAddress }}
+          query: |
+            (
+              sum(rate(traefik_service_requests_total{service=~".+-svc-{{ .Release.Namespace }}-{{ include "app.fullname" . }}-canary-[0-9]+@.+",code!~"5.."}[1m]))
+              # Se tudo falha, não há série de sucesso: vale zero, não "sem medida".
+              or vector(0)
+            )
+            /
+            sum(rate(traefik_service_requests_total{service=~".+-svc-{{ .Release.Namespace }}-{{ include "app.fullname" . }}-canary-[0-9]+@.+"}[1m]))
+{{- end }}

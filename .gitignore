@@ -1,10 +1,8 @@
 # Terraform
-terraform/.terraform/
-terraform/.terraform.lock.hcl
-terraform/terraform.tfstate
-terraform/terraform.tfstate.backup
-terraform/tfplan
-terraform/.terraform.tfstate.lock.info
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfplan
 
 # AWS
 .aws/
@@ -46,9 +44,10 @@ kubeconfig
 # Helm
 *.tgz
 
-# K6 results
-benchmarks/results/*.json
-!benchmarks/results/.gitkeep
 
 # Notas locais
 *-HIGHLIGHTS.md
+
+# Cluster local
+.kube/
+.bin/

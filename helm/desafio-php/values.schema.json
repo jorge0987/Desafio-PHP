@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {"type": "object"},
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository"],
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string", "not": {"const": "latest"}},
+        "digest": {"type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$"}
+      },
+      "anyOf": [
+        {"properties": {"tag": {"minLength": 1}}, "required": ["tag"]},
+        {"properties": {"digest": {"minLength": 1}}, "required": ["digest"]}
+      ]
+    },
+    "nginx": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"image": {"type": "string"}, "resources": {"type": "object"}}
+    },
+    "php": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxChildren": {"type": "integer", "minimum": 1},
+        "stressEnabled": {"type": "boolean"},
+        "resources": {"type": "object"}
+      }
+    },
+    "autoscaling": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "minReplicas": {"type": "integer", "minimum": 2},
+        "maxReplicas": {"type": "integer", "minimum": 2},
+        "targetCPUUtilizationPercentage": {"type": "integer", "minimum": 10, "maximum": 100}
+      }
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "gateway": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string"},
+            "namespace": {"type": "string"},
+            "sectionName": {"type": "string"}
+          }
+        },
+        "hostnames": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "canary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "prometheusAddress": {"type": "string"},
+        "steps": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1, "maximum": 99}},
+        "stepSeconds": {"type": "integer", "minimum": 30},
+        "minSuccessRate": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "progressDeadlineSeconds": {"type": "integer", "minimum": 30}
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "gatewayNamespace": {"type": "string"},
+        "monitoringNamespace": {"type": "string"}
+      }
+    },
+    "monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}}
+    }
+  }
+}

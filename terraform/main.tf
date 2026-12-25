@@ -1,65 +1,101 @@
-# Main Terraform Configuration
-terraform {
-  required_version = ">= 1.0"
-
-  # Uncomment for remote state (recommended for production)
-  # backend "s3" {
-  #   bucket = "your-terraform-state-bucket"
-  #   key    = "eks-laravel-demo/terraform.tfstate"
-  #   region = "us-east-1"
-  #   encrypt = true
-  #   dynamodb_table = "terraform-lock-table"
-  # }
+data "aws_availability_zones" "available" {
+  filter {
+    name   = "opt-in-status"
+    values = ["opt-in-not-required"]
+  }
 }
 
-# Local values for computed configurations
 locals {
-  name = var.cluster_name
+  azs = slice(data.aws_availability_zones.available.names, 0, 3)
+}
 
-  # Tags to be applied to all resources
-  common_tags = {
-    Environment = var.environment
-    Project     = var.project_name
-    ManagedBy   = "terraform"
-    Owner       = "jorge-devops-demo"
-    Purpose     = "eks-laravel-demo"
-    CreatedDate = formatdate("YYYY-MM-DD", timestamp())
+module "vpc" {
+  source  = "terraform-aws-modules/vpc/aws"
+  version = "6.9.0"
+
+  name = var.name
+  cidr = var.vpc_cidr
+  azs  = local.azs
+
+  private_subnets = [for i, _ in local.azs : cidrsubnet(var.vpc_cidr, 4, i)]
+  public_subnets  = [for i, _ in local.azs : cidrsubnet(var.vpc_cidr, 8, i + 48)]
+  intra_subnets   = [for i, _ in local.azs : cidrsubnet(var.vpc_cidr, 8, i + 52)]
+
+  enable_nat_gateway     = true
+  single_nat_gateway     = !var.high_availability_nat
+  one_nat_gateway_per_az = var.high_availability_nat
+
+  public_subnet_tags  = { "kubernetes.io/role/elb" = 1 }
+  private_subnet_tags = { "kubernetes.io/role/internal-elb" = 1 }
+}
+
+# EKS Auto Mode: a AWS cuida dos nós, do balanceador, dos discos, da rede e do DNS.
+module "eks" {
+  source  = "terraform-aws-modules/eks/aws"
+  version = "21.31.0"
+
+  name               = var.name
+  kubernetes_version = var.kubernetes_version
+
+  # Sem suporte estendido: ele custa mais por hora e entra sem aviso.
+  upgrade_policy      = { support_type = "STANDARD" }
+  deletion_protection = var.deletion_protection
+
+  endpoint_private_access      = true
+  endpoint_public_access       = length(var.api_allowed_cidrs) > 0
+  endpoint_public_access_cidrs = var.api_allowed_cidrs
+
+  vpc_id                   = module.vpc.vpc_id
+  subnet_ids               = module.vpc.private_subnets
+  control_plane_subnet_ids = module.vpc.intra_subnets
+
+  # No Auto Mode, os nós usam o grupo de segurança do cluster. O do módulo ficaria sem uso.
+  create_node_security_group = false
+
+  # "system" aceita ARM64; a imagem do serviço tem as duas arquiteturas.
+  compute_config = {
+    enabled    = true
+    node_pools = ["general-purpose", "system"]
   }
 
-  # Cluster configuration is now in eks.tf
+  enabled_log_types                      = ["api", "audit", "authenticator"]
+  cloudwatch_log_group_retention_in_days = 30
 
-  # Node group configuration
-  node_group_defaults = {
-    instance_types = var.node_group_instance_types
-    capacity_type  = var.use_spot_instances ? "SPOT" : "ON_DEMAND"
-
-    min_size     = var.node_group_min_size
-    max_size     = var.node_group_max_size
-    desired_size = var.node_group_desired_size
-
-    disk_size = var.node_group_disk_size
-    ami_type  = "AL2_x86_64"
-
-    labels = {
-      Environment = var.environment
-      Project     = var.project_name
+  # Acesso explícito. O papel que aplica o Terraform não vira administrador do cluster.
+  authentication_mode                      = "API"
+  enable_cluster_creator_admin_permissions = false
+  access_entries = {
+    for arn in var.admin_role_arns : arn => {
+      principal_arn = arn
+      policy_associations = {
+        admin = {
+          policy_arn   = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+          access_scope = { type = "cluster" }
+        }
+      }
     }
+  }
 
-    # Instance metadata options for security
-    metadata_options = {
-      http_endpoint               = "enabled"
-      http_tokens                 = "required"
-      http_put_response_hop_limit = 2
-      instance_metadata_tags      = "disabled"
-    }
+  iam_role_permissions_boundary      = var.permissions_boundary_arn
+  node_iam_role_permissions_boundary = var.permissions_boundary_arn
+}
 
-    # Update configuration
-    update_config = {
-      max_unavailable_percentage = 25
+resource "aws_budgets_budget" "monthly" {
+  name         = var.name
+  budget_type  = "COST"
+  limit_amount = tostring(var.monthly_budget_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  dynamic "notification" {
+    for_each = { ACTUAL = 80, FORECASTED = 100 }
+
+    content {
+      notification_type          = notification.key
+      threshold                  = notification.value
+      threshold_type             = "PERCENTAGE"
+      comparison_operator        = "GREATER_THAN"
+      subscriber_email_addresses = [var.budget_email]
     }
   }
 }
-
-# Resource dependencies and data sources
-data "aws_region" "current" {}
-data "aws_partition" "current" {}
