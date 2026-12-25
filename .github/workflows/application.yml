@@ -1,10 +1,12 @@
 name: 🚀 Application CI/CD
 
+# PR e push na main: qualidade, build, Trivy e validação do chart, sem credencial da AWS.
+# Publicar no ECR e fazer deploy só acontecem por disparo manual.
 on:
   workflow_dispatch:
     inputs:
       environment:
-        description: 'Target Environment'
+        description: 'Target Environment (production passa antes por staging)'
         required: true
         default: 'staging'
         type: choice
@@ -27,6 +29,7 @@ on:
     paths:
       - 'app/**'
       - 'helm/**'
+      - 'benchmarks/k6-scripts/**'
       - '.github/workflows/application.yml'
 
   pull_request:
@@ -35,17 +38,26 @@ on:
     paths:
       - 'app/**'
       - 'helm/**'
+      - 'benchmarks/k6-scripts/**'
+      - '.github/workflows/application.yml'
+
+permissions:
+  contents: read
 
 env:
   AWS_REGION: us-east-1
   ECR_REPOSITORY: laravel-swoole-poc/laravel-fpm
   HELM_CHART_PATH: ./helm/laravel-app
+  LOCAL_IMAGE: laravel-fpm:${{ github.sha }}
 
 jobs:
   code-quality:
-    name: 🔍 Code Quality & Security
+    name: 🔍 Code Quality
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.action == 'deploy'
+    defaults:
+      run:
+        working-directory: app
     
     steps:
       - name: 📥 Checkout Code
@@ -56,100 +68,92 @@ jobs:
         with:
           php-version: '8.2'
           extensions: mbstring, xml, ctype, iconv, intl, pdo_sqlite
-          coverage: xdebug
-
-      - name: 📦 Cache Composer Dependencies
-        uses: actions/cache@v4
-        with:
-          path: app/vendor
-          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
-          restore-keys: ${{ runner.os }}-composer-
+          coverage: none
 
       - name: 🔧 Install Dependencies
-        working-directory: app
-        run: |
-          composer install --prefer-dist --no-progress --optimize-autoloader
-          composer require --dev phpunit/phpunit phpstan/phpstan squizlabs/php_codesniffer
+        run: composer install --prefer-dist --no-progress
 
       - name: 📋 PHP CodeSniffer
-        working-directory: app
-        run: vendor/bin/phpcs --standard=PSR12 src/ || true
+        run: vendor/bin/phpcs --standard=PSR12 src tests
 
       - name: 🔍 PHPStan Analysis
-        working-directory: app
-        run: vendor/bin/phpstan analyse src/ --level=5 || true
+        run: vendor/bin/phpstan analyse src tests --level=5
 
       - name: 🧪 Run Tests
-        working-directory: app
-        run: vendor/bin/phpunit tests/ --coverage-text || true
+        run: vendor/bin/phpunit tests
 
-  build-and-scan:
-    name: 🐳 Build & Security Scan
+  chart:
+    name: 📊 Helm Chart
     runs-on: ubuntu-latest
-    needs: code-quality
-    if: always() && (github.event_name == 'push' || github.event.inputs.action == 'deploy')
-    outputs:
-      image-tag: ${{ steps.meta.outputs.tags }}
-      image-digest: ${{ steps.build.outputs.digest }}
-    permissions:
-      contents: read
-      security-events: write # upload-sarif
-    
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.action == 'deploy'
+
     steps:
       - name: 📥 Checkout Code
         uses: actions/checkout@v4
 
-      - name: 🔧 Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ env.AWS_REGION }}
+      - name: ⚙️ Setup Helm
+        run: |
+          curl -fsSL https://get.helm.sh/helm-v3.13.0-linux-amd64.tar.gz | tar xz
+          sudo mv linux-amd64/helm /usr/local/bin/
 
-      - name: 🔑 Login to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+      - name: 📊 Helm Lint and Validate
+        run: |
+          helm lint $HELM_CHART_PATH --set image.tag=${{ github.sha }}
+          helm template laravel-staging $HELM_CHART_PATH \
+            --namespace laravel-staging \
+            --set image.tag=${{ github.sha }} \
+            --set app.environment=staging
+          helm template laravel-app $HELM_CHART_PATH \
+            --set image.tag=${{ github.sha }} \
+            --set ingress.enabled=true \
+            --set autoscaling.enabled=false > /dev/null
 
-      - name: 🏷️ Extract Metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=sha,prefix={{branch}}-
-            type=sha,format=long,prefix=
-            type=raw,value=latest,enable={{is_default_branch}}
+  build-and-scan:
+    name: 🐳 Build & Security Scan
+    runs-on: ubuntu-24.04-arm # nativo: a imagem do deploy é ARM64
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.action == 'deploy'
+    permissions:
+      contents: read
+      security-events: write # upload-sarif
+
+    steps:
+      - name: 📥 Checkout Code
+        uses: actions/checkout@v4
 
       - name: 🔧 Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: 🐳 Build and Push Image
-        id: build
+      - name: 🐳 Build Image
         uses: docker/build-push-action@v5
         with:
           context: ./app
           file: ./app/Dockerfile.k8s
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          load: true
+          tags: ${{ env.LOCAL_IMAGE }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/arm64
 
+      - name: 💨 Smoke Test
+        run: |
+          docker run -d --name app -p 8080:8080 $LOCAL_IMAGE
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8080/ready
+          docker run --rm --network host --user "$(id -u)" -v "$PWD:/work" -w /work \
+            grafana/k6:1.3.0 run --duration 10s benchmarks/k6-scripts/smoke-test.js
+          docker rm -f app
+
       - name: 🛡️ Run Trivy Security Scan
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_PLATFORM: linux/arm64
         with:
-          image-ref: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          image-ref: ${{ env.LOCAL_IMAGE }}
           format: 'sarif'
           output: 'trivy-results.sarif'
 
       - name: 📤 Upload Trivy Scan Results
         uses: github/codeql-action/upload-sarif@v3
-        if: always()
+        if: always() && github.event_name != 'pull_request' && hashFiles('trivy-results.sarif') != ''
         with:
           sarif_file: 'trivy-results.sarif'
 
@@ -157,13 +161,13 @@ jobs:
         env:
           TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy # banco já baixado pelo scan
         run: |
-          # Usa o trivy instalado no passo do scan, com o login do ECR feito neste job
-          trivy image --platform linux/arm64 --severity CRITICAL --format json \
-            --output trivy-critical.json \
-            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          # Usa o trivy instalado no passo do scan
+          trivy image --platform linux/arm64 --format json --output trivy.json $LOCAL_IMAGE
+          
+          jq -r '[.Results[].Vulnerabilities // [] | .[].Severity] | group_by(.) | map("\(.[0]): \(length)") | .[]' trivy.json
           
           # Soma as críticas de todos os alvos; relatório sem alvos é erro
-          CRITICAL=$(jq 'if (.Results | length) > 0 then [.Results[].Vulnerabilities // [] | length] | add else error("relatório sem alvos") end' trivy-critical.json)
+          CRITICAL=$(jq 'if (.Results | length) > 0 then [.Results[].Vulnerabilities // [] | map(select(.Severity == "CRITICAL")) | length] | add else error("relatório sem alvos") end' trivy.json)
           
           if ! [[ "$CRITICAL" =~ ^[0-9]+$ ]]; then
             echo "❌ Trivy scan returned no valid result"
@@ -178,17 +182,55 @@ jobs:
             echo "✅ No critical vulnerabilities found"
           fi
 
+      - name: 📦 Save Image
+        if: github.event_name == 'workflow_dispatch'
+        run: docker save $LOCAL_IMAGE | gzip > image.tar.gz
+
+      - name: 📤 Upload Image
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: image.tar.gz
+          retention-days: 1
+
+  publish:
+    name: 📦 Publish Image
+    runs-on: ubuntu-latest
+    needs: [code-quality, chart, build-and-scan]
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy'
+    outputs:
+      registry: ${{ steps.login-ecr.outputs.registry }}
+
+    steps:
+      - name: 📥 Download Image
+        uses: actions/download-artifact@v4
+        with:
+          name: image
+
+      - name: 🔧 Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 🔑 Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: 📤 Push Scanned Image
+        run: |
+          IMAGE=${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:${{ github.sha }}
+          docker load -i image.tar.gz
+          docker tag $LOCAL_IMAGE $IMAGE
+          docker push $IMAGE
+
   deploy-staging:
     name: 🚀 Deploy to Staging
     runs-on: ubuntu-latest
-    needs: build-and-scan
-    # !cancelled() em vez de success(): no disparo manual o code-quality é pulado,
-    # e success() pularia o deploy mesmo com o build aprovado.
-    if: |
-      !cancelled() &&
-      needs.build-and-scan.result == 'success' &&
-      (github.event_name == 'push' || github.event.inputs.action == 'deploy') &&
-      (github.event.inputs.environment == 'staging' || github.event.inputs.environment == '' || github.event_name == 'push')
+    needs: publish
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy'
     environment:
       name: staging
       url: http://${{ steps.get-lb.outputs.load-balancer }}/health
@@ -228,23 +270,14 @@ jobs:
           # Verify connection
           kubectl get nodes
 
-      - name: 📊 Helm Lint and Validate
-        run: |
-          helm lint ${{ env.HELM_CHART_PATH }}
-          helm template laravel-staging ${{ env.HELM_CHART_PATH }} \
-            --namespace laravel-staging \
-            --set image.tag=${{ github.sha }} \
-            --set environment=staging \
-            --dry-run --debug
-
       - name: 🚀 Deploy Application
         run: |
           helm upgrade --install laravel-staging ${{ env.HELM_CHART_PATH }} \
             --namespace laravel-staging \
             --create-namespace \
             --set image.tag=${{ github.sha }} \
-            --set environment=staging \
-            --set replicaCount=2 \
+            --set global.imageRegistry=${{ needs.publish.outputs.registry }} \
+            --set app.environment=staging \
             --wait \
             --timeout=10m
 
@@ -291,12 +324,8 @@ jobs:
   deploy-production:
     name: 🎯 Deploy to Production
     runs-on: ubuntu-latest
-    needs: [build-and-scan, deploy-staging]
-    if: |
-      always() &&
-      github.event.inputs.action == 'deploy' &&
-      github.event.inputs.environment == 'production' &&
-      needs.deploy-staging.result == 'success'
+    needs: [publish, deploy-staging]
+    if: github.event.inputs.action == 'deploy' && github.event.inputs.environment == 'production'
     environment:
       name: production
       url: http://${{ steps.get-lb.outputs.load-balancer }}/health
@@ -333,9 +362,10 @@ jobs:
             --namespace laravel \
             --create-namespace \
             --set image.tag=${{ github.sha }} \
-            --set environment=production \
-            --set replicaCount=1 \
-            --set service.name=laravel-canary \
+            --set global.imageRegistry=${{ needs.publish.outputs.registry }} \
+            --set app.environment=production \
+            --set autoscaling.enabled=false \
+            --set phpfpm.replicaCount=1 \
             --wait
 
       - name: 📊 Monitor Canary
@@ -362,12 +392,13 @@ jobs:
           helm upgrade --install laravel-app ${{ env.HELM_CHART_PATH }} \
             --namespace laravel \
             --set image.tag=${{ github.sha }} \
-            --set environment=production \
-            --set replicaCount=3 \
+            --set global.imageRegistry=${{ needs.publish.outputs.registry }} \
+            --set app.environment=production \
+            --set autoscaling.minReplicas=3 \
             --wait
           
           # Cleanup canary
-          helm uninstall laravel-canary -n laravel || true
+          helm uninstall laravel-canary -n laravel --ignore-not-found
 
       - name: 🔗 Get Production URL
         id: get-lb

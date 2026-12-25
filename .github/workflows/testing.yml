@@ -1,10 +1,6 @@
 name: 🧪 Automated Testing Suite
 
 on:
-  schedule:
-    # Run daily at 02:00 UTC
-    - cron: '0 2 * * *'
-  
   workflow_dispatch:
     inputs:
       test_type:
@@ -50,13 +46,13 @@ jobs:
         id: check
         run: |
           # Check if cluster exists
-          CLUSTER_STATUS=$(aws eks describe-cluster --name laravel-cluster --region ${{ env.AWS_REGION }} --query 'cluster.status' --output text 2>/dev/null || echo "NOTFOUND")
+          CLUSTER_STATUS=$(aws eks describe-cluster --name laravel-swoole-cluster --region ${{ env.AWS_REGION }} --query 'cluster.status' --output text 2>/dev/null || echo "NOTFOUND")
           
           if [ "$CLUSTER_STATUS" == "ACTIVE" ]; then
             echo "exists=true" >> $GITHUB_OUTPUT
             
             # Configure kubectl and get load balancer
-            aws eks update-kubeconfig --name laravel-cluster --region ${{ env.AWS_REGION }}
+            aws eks update-kubeconfig --name laravel-swoole-cluster --region ${{ env.AWS_REGION }}
             
             NAMESPACE="laravel"
             if [ "${{ github.event.inputs.target_environment }}" == "staging" ]; then
@@ -70,6 +66,7 @@ jobs:
           else
             echo "exists=false" >> $GITHUB_OUTPUT
             echo "❌ Cluster not found or not active"
+            exit 1
           fi
 
   smoke-tests:
@@ -78,7 +75,7 @@ jobs:
     needs: check-environment
     if: |
       needs.check-environment.outputs.cluster-exists == 'true' &&
-      (github.event.inputs.test_type == 'smoke' || github.event.inputs.test_type == 'all' || github.event_name == 'schedule')
+      (github.event.inputs.test_type == 'smoke' || github.event.inputs.test_type == 'all')
     
     steps:
       - name: 📥 Checkout Code
@@ -224,7 +221,7 @@ jobs:
 
       - name: 🔗 Configure Kubernetes Access
         run: |
-          aws eks update-kubeconfig --name laravel-cluster --region ${{ env.AWS_REGION }}
+          aws eks update-kubeconfig --name laravel-swoole-cluster --region ${{ env.AWS_REGION }}
 
       - name: 🛡️ Security Checks
         run: |
@@ -261,7 +258,7 @@ jobs:
           echo "Scanning image: $IMAGE"
           
           # Configure ECR login
-          aws ecr get-login-password --region ${{ env.AWS_REGION }} | docker login --username AWS --password-stdin 533267409012.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+          aws ecr get-login-password --region ${{ env.AWS_REGION }} | docker login --username AWS --password-stdin $(aws sts get-caller-identity --query Account --output text).dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
           
           # Pull and scan image
           docker pull $IMAGE
