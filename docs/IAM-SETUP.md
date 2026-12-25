@@ -42,7 +42,7 @@ O valor de `sub` muda conforme o job usa ambiente, branch ou PR. Confira o forma
 
 | Papel | Permissão | Quem usa |
 |---|---|---|
-| Publicar imagem | Envio apenas ao repositório ECR da aplicação | Job de build |
+| Publicar imagem | Envio apenas ao repositório ECR da aplicação | Job `publish` |
 | Implantar | `eks:DescribeCluster` no cluster e acesso no Kubernetes só ao namespace | Jobs de deploy |
 | Planejar | Leitura dos recursos e do estado do Terraform | `plan` |
 | Aplicar | Criação dos recursos do projeto, com limite de permissões e aprovação manual | `apply` e `destroy` |

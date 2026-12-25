@@ -11,21 +11,23 @@ O cluster EKS nunca rodou na AWS. Esta página não é um roteiro testado de pro
 Dá para conferir os manifestos sem cluster:
 
 ```bash
-helm lint helm/laravel-app
-helm template laravel-app helm/laravel-app
+helm lint helm/laravel-app --set image.tag=teste
+helm template laravel-app helm/laravel-app --set image.tag=teste
 ```
 
-Para instalar em um cluster local, falta resolver:
+Para instalar em um cluster local com metrics-server, use uma imagem que o cluster alcance:
 
-1. A conta de serviço `laravel-app-sa` precisa existir no namespace `laravel-demo`; o chart não a cria.
-2. A imagem padrão está em um registro privado. O endereço vem de `global.imageRegistry`, `image.repository` e `image.tag`.
-3. O HPA precisa do metrics-server.
+```bash
+helm upgrade --install laravel-app helm/laravel-app \
+  --namespace laravel --create-namespace \
+  --set global.imageRegistry=localhost:5000 \
+  --set image.repository=desafio-php \
+  --set image.tag=teste \
+  --set service.type=NodePort \
+  --wait
+```
 
-O script `scripts/helm-deploy.sh` reúne os passos para EKS, mas não foi testado nesta versão. Em `status`, `rollback` e `delete` ele procura sempre no namespace `laravel-demo`, inclusive para staging.
-
-## Manifestos em `k8s/`
-
-São anteriores ao chart. Usam a porta 80, enquanto a imagem de `Dockerfile.k8s` escuta na 8080, e apontam para um registro privado. Não use como caminho de instalação.
+O `scripts/helm-deploy.sh` instala, consulta, volta a versão e remove, com os mesmos nomes de release do workflow. Ele age no contexto atual do `kubectl`.
 
 ## AWS
 

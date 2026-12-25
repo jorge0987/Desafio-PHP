@@ -6,7 +6,7 @@ O CI/CD ainda não está pronto para uso com a AWS. Veja as limitações em [CIC
 
 O caminho indicado é OIDC com papel de menor privilégio, sem chave guardada no GitHub. A mudança ainda não foi feita. Os passos estão em [IAM-SETUP.md](IAM-SETUP.md).
 
-Enquanto isso, os workflows leem dois secrets, `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY`. Não cadastre neles chave pessoal nem chave de administrador. A região e o repositório ECR estão escritos nos próprios workflows, não em secrets.
+Enquanto isso, os workflows leem dois secrets, `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY`. Não cadastre neles chave pessoal nem chave de administrador. A região e o repositório ECR estão escritos nos próprios workflows, não em secrets. O número da conta vem da credencial.
 
 ## Proteções a ativar
 
@@ -17,5 +17,5 @@ Enquanto isso, os workflows leem dois secrets, `AWS_ACCESS_KEY_ID` e `AWS_SECRET
 
 ## Cuidados
 
-- Um push na `main` que muda `app/` ou `helm/` tenta publicar a imagem e implantar em staging. Um que muda `terraform/` tenta executar o `plan`.
+- PR e push na `main` não usam credencial da AWS. Só os disparos manuais usam.
 - As opções manuais `apply` e `destroy` agem na conta da credencial cadastrada.
