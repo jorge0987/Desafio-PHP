@@ -1,105 +1,40 @@
-# 🚀 Deployment Guide
+# Implantação
 
-## Prerequisites
-- AWS CLI configured with appropriate permissions
-- kubectl installed and configured
-- Helm 3.x installed
-- Docker installed for local development
+O cluster EKS nunca rodou na AWS. Esta página não é um roteiro testado de produção.
 
-## Infrastructure Deployment
+## Local, em contêiner
 
-### 1. Deploy EKS Cluster
+É o caminho que funciona hoje. Os comandos estão no [README](../README.md#como-rodar).
+
+## Chart Helm
+
+Dá para conferir os manifestos sem cluster:
+
 ```bash
-cd terraform/
-terraform init
-terraform plan -var-file="terraform.tfvars"
-terraform apply -auto-approve
+helm lint helm/laravel-app
+helm template laravel-app helm/laravel-app
 ```
 
-### 2. Configure kubectl
-```bash
-aws eks update-kubeconfig --region us-east-1 --name laravel-cluster
-```
+Para instalar em um cluster local, falta resolver:
 
-### 3. Verify cluster
-```bash
-kubectl get nodes
-kubectl get pods -A
-```
+1. A conta de serviço `laravel-app-sa` precisa existir no namespace `laravel-demo`; o chart não a cria.
+2. A imagem padrão está em um registro privado. O endereço vem de `global.imageRegistry`, `image.repository` e `image.tag`.
+3. O HPA precisa do metrics-server.
 
-## Application Deployment
+O script `scripts/helm-deploy.sh` reúne os passos para EKS, mas não foi testado nesta versão. Em `status`, `rollback` e `delete` ele procura sempre no namespace `laravel-demo`, inclusive para staging.
 
-### 1. Build and Push Image
-```bash
-cd app/
-docker build -f Dockerfile.k8s -t laravel-k8s:latest .
-docker tag laravel-k8s:latest 533267409012.dkr.ecr.us-east-1.amazonaws.com/laravel-k8s:k8s-v1.1.0
-docker push 533267409012.dkr.ecr.us-east-1.amazonaws.com/laravel-k8s:k8s-v1.1.0
-```
+## Manifestos em `k8s/`
 
-### 2. Deploy with Helm
-```bash
-cd helm/
-helm upgrade --install laravel-app ./laravel-app \
-  --namespace laravel \
-  --create-namespace \
-  --values ./laravel-app/values.yaml \
-  --wait
-```
+São anteriores ao chart. Usam a porta 80, enquanto a imagem de `Dockerfile.k8s` escuta na 8080, e apontam para um registro privado. Não use como caminho de instalação.
 
-### 3. Verify Deployment
-```bash
-kubectl get pods -n laravel
-kubectl get svc -n laravel
-kubectl logs -f deployment/laravel-deployment -n laravel
-```
+## AWS
 
-## Health Checks
+Antes da primeira criação do cluster:
 
-### Internal Health Check
-```bash
-kubectl port-forward svc/laravel-service 8080:80 -n laravel
-curl http://localhost:8080/health
-```
+1. Ativar o estado remoto. O bloco `backend "s3"` está comentado em `terraform/main.tf`, e um `apply` pelo CI perderia o estado junto com a máquina que o executou.
+2. Atualizar a versão do EKS e a imagem dos nós.
+3. Trocar a chave fixa por OIDC ([IAM-SETUP.md](IAM-SETUP.md)).
+4. Definir um alerta de gasto. EKS, NAT Gateway, balanceador e nós são cobrados mesmo sem uso.
+5. Ler o resultado do `terraform plan` antes de aplicar.
 
-### External Health Check
-```bash
-LOAD_BALANCER=$(kubectl get svc laravel-service -n laravel -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
-curl http://$LOAD_BALANCER/health
-```
-
-## Monitoring Setup
-
-### 1. Install Prometheus
-```bash
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm install prometheus prometheus-community/kube-prometheus-stack -n monitoring --create-namespace
-```
-
-### 2. Access Grafana
-```bash
-kubectl port-forward svc/prometheus-grafana 3000:80 -n monitoring
-# Default: admin/prom-operator
-```
-
-## Troubleshooting
-
-### Common Issues
-1. **Pod CrashLoopBackOff**: Check logs with `kubectl logs`
-2. **Image Pull Errors**: Verify ECR permissions and image tags
-3. **LoadBalancer Pending**: Check AWS Load Balancer Controller logs
-4. **Health Check Failures**: Verify container port configuration
-
-### Debug Commands
-```bash
-kubectl describe pod <pod-name> -n laravel
-kubectl get events -n laravel --sort-by='.lastTimestamp'
-kubectl exec -it <pod-name> -n laravel -- /bin/sh
-```
-
-## Cleanup
-```bash
-helm uninstall laravel-app -n laravel
-kubectl delete namespace laravel
-cd terraform/ && terraform destroy -auto-approve
-```
+Para remover, desinstale primeiro os releases do Helm, para que o balanceador criado pelo Service seja apagado, e depois use `terraform destroy` com o mesmo estado que criou os recursos. Confira no console o que sobrou: com o estado perdido, o `destroy` termina com sucesso sem apagar nada.

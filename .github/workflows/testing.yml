@@ -121,11 +121,8 @@ jobs:
         run: |
           LB_URL="${{ needs.check-environment.outputs.load-balancer }}"
           
-          # Update k6 script with current URL
-          sed -i "s|http://k8s-laraveld.*amazonaws.com|http://$LB_URL|g" benchmarks/k6-scripts/smoke-test.js
-          
           # Run smoke test
-          k6 run benchmarks/k6-scripts/smoke-test.js
+          k6 run -e BASE_URL="http://$LB_URL" benchmarks/k6-scripts/smoke-test.js
 
       - name: 📤 Upload Test Results
         if: always()
@@ -157,11 +154,8 @@ jobs:
         run: |
           LB_URL="${{ needs.check-environment.outputs.load-balancer }}"
           
-          # Update k6 script with current URL
-          sed -i "s|http://k8s-laraveld.*amazonaws.com|http://$LB_URL|g" benchmarks/k6-scripts/load-test.js
-          
           # Run load test
-          k6 run benchmarks/k6-scripts/load-test.js
+          k6 run -e BASE_URL="http://$LB_URL" benchmarks/k6-scripts/load-test.js
 
       - name: 📤 Upload Test Results
         if: always()
@@ -193,11 +187,8 @@ jobs:
         run: |
           LB_URL="${{ needs.check-environment.outputs.load-balancer }}"
           
-          # Update k6 script with current URL
-          sed -i "s|http://k8s-laraveld.*amazonaws.com|http://$LB_URL|g" benchmarks/k6-scripts/stress-test.js
-          
           # Run stress test
-          k6 run benchmarks/k6-scripts/stress-test.js
+          k6 run -e BASE_URL="http://$LB_URL" benchmarks/k6-scripts/stress-test.js
 
       - name: 📤 Upload Test Results
         if: always()
