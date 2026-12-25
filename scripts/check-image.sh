@@ -19,8 +19,8 @@ echo "ok: rotas"
 for _ in $(seq 20); do curl -s -o /dev/null "http://localhost:$PORT/stress?ms=4000" & done
 sleep 1
 metrics=$(curl -fsS -m 2 "http://localhost:$INTERNAL_PORT/metrics") || fail "sem métricas com o PHP todo ocupado"
-[ "$(value phpfpm_active_processes "$metrics")" = 8 ] && [ "$(value phpfpm_listen_queue "$metrics")" -gt 0 ] \
-    || fail "as métricas não mostram a saturação: $metrics"
+[ "$(value phpfpm_active_processes "$metrics")" = 8 ] || fail "deveriam aparecer 8 processos ocupados: $metrics"
+[ "$(value phpfpm_listen_queue "$metrics")" -gt 0 ] || fail "deveria aparecer fila: $metrics"
 [ "$(code "$INTERNAL_PORT/livez")" = 200 ] || fail "a liveness caiu com o PHP ocupado"
 echo "ok: métricas e liveness com todos os processos ocupados"
 sleep 11

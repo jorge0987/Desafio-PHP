@@ -12,6 +12,13 @@ kubectl argo rollouts abort desafio -n desafio-php
 
 Depois, reverta o commit que mudou `deploy/argocd/values.yaml`. Enquanto ele estiver na `main`, o Argo CD continua pedindo a versão ruim.
 
+## Entrega parada
+
+Alerta `DesafioPhpEntregaParada`: a última entrega não terminou no tempo normal. Veja o motivo com `kubectl argo rollouts get rollout desafio -n desafio-php`.
+
+- **`Degraded`:** a entrega foi revertida e a versão anterior atende tudo. Corrija ou reverta o commit.
+- **`Paused`, com análise `Inconclusive`:** a versão nova não recebeu tráfego que desse para medir. Se ela estiver boa, continue com `kubectl argo rollouts promote desafio -n desafio-php`. Se não, use `abort`.
+
 ## Erros altos
 
 Alertas `DesafioPhpErrosAltos` e `DesafioPhpErrosPersistentes`.

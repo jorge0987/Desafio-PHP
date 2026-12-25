@@ -63,4 +63,21 @@ spec:
           annotations:
             summary: Nenhum pod do serviço entrega métricas.
             runbook_url: https://github.com/jorge0987/Desafio-PHP/blob/main/docs/RUNBOOK.md#sem-metricas
+    {{- if .Values.canary.enabled }}
+    - name: {{ $name }}.entrega
+      rules:
+        # O namespace vira "exported_namespace" quando a coleta usa um ServiceMonitor.
+        - alert: DesafioPhpEntregaParada
+          expr: |
+            max(
+              rollout_info{name="{{ $name }}",namespace="{{ .Release.Namespace }}",phase!="Healthy"}
+              or rollout_info{name="{{ $name }}",exported_namespace="{{ .Release.Namespace }}",phase!="Healthy"}
+            ) > 0
+          # Mais do que uma entrega normal leva.
+          for: {{ add (mul (len .Values.canary.steps) .Values.canary.stepSeconds) .Values.canary.progressDeadlineSeconds }}s
+          labels: {severity: warning}
+          annotations:
+            summary: A última entrega não terminou. Ela foi revertida ou espera uma decisão.
+            runbook_url: https://github.com/jorge0987/Desafio-PHP/blob/main/docs/RUNBOOK.md#entrega-parada
+    {{- end }}
 {{- end }}

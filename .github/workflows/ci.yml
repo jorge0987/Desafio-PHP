@@ -34,7 +34,12 @@ jobs:
           php-version: '8.5'
           coverage: none
       - run: composer validate --strict
-      - run: composer install --no-progress
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/composer
+          key: composer-${{ hashFiles('app/composer.lock') }}
+      # O GitHub às vezes limita os downloads (429).
+      - run: composer install --no-progress || (sleep 60 && composer install --no-progress)
       - run: vendor/bin/phpcs --standard=PSR12 src tests
       - run: vendor/bin/phpstan analyse src tests --level=8
       - run: vendor/bin/phpunit tests
@@ -49,7 +54,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          scripts/tools.sh actionlint helm kubeconform terraform
+          scripts/tools.sh actionlint helm kubeconform shellcheck terraform
           echo "$PWD/.bin" >> "$GITHUB_PATH"
       - run: actionlint
       - run: shellcheck scripts/*.sh

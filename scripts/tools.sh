@@ -19,7 +19,7 @@ get() { # nome sha256 url caminho_no_pacote
     echo "$1 pronto"
 }
 
-[ $# -gt 0 ] || set -- actionlint helm k3d k6 kubeconform kubectl terraform
+[ $# -gt 0 ] || set -- actionlint helm k3d k6 kubeconform kubectl shellcheck terraform
 for tool in "$@"; do
     case "$tool" in
         actionlint) get actionlint 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 "$GH/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" actionlint ;;
@@ -28,6 +28,7 @@ for tool in "$@"; do
         k6) get k6 5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87 "$GH/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-amd64.tar.gz" k6-v2.4.0-linux-amd64/k6 ;;
         kubeconform) get kubeconform 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883 "$GH/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz" kubeconform ;;
         kubectl) get kubectl 6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f https://dl.k8s.io/release/v1.37.0/bin/linux/amd64/kubectl ;;
+        shellcheck) get shellcheck b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6 "$GH/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz" shellcheck-v0.11.0/shellcheck ;;
         terraform) get terraform c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510 https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip terraform ;;
         *) echo "ferramenta desconhecida: $tool" >&2; exit 1 ;;
     esac

@@ -34,7 +34,7 @@ ready_pod() { # um pod pronto que não está saindo
 
 phase() { kubectl -n "$NS" get rollout "$APP" -o jsonpath='{.status.phase}'; }
 weight() { kubectl -n "$NS" get httproute "$APP" -o jsonpath='{.spec.rules[0].backendRefs[1].weight}'; }
-served() { curl -fsS -m 5 "$URL/" | grep -o '"version":"[^"]*"' | cut -d'"' -f4; }
+served() { curl -fs -m 5 "$URL/" | grep -o '"version":"[^"]*"' | cut -d'"' -f4; }
 
 wait_phase() { # fase segundos
     local i
@@ -50,12 +50,14 @@ wait_phase() { # fase segundos
         sleep 2
     done
     kubectl -n "$NS" get rollout,pods
+    kubectl -n "$NS" get rollout "$APP" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason} {.lastUpdateTime}: {.message}{"\n"}{end}'
     fail "o rollout não chegou a $1 em $2s (está em $(phase))"
 }
 
 load() { # nome duração erro_máximo [opções do k6]
     local name=$1 duration=$2 max=$3; shift 3
-    k6 run --quiet -e BASE_URL="$URL" -e DURATION="$duration" -e MAX_ERROR_RATE="$max" "$@" \
+    # exec: assim o pid devolvido é o do k6, e encerrar o teste encerra a carga.
+    exec k6 run --quiet -e BASE_URL="$URL" -e DURATION="$duration" -e MAX_ERROR_RATE="$max" "$@" \
         tests/k6/load.js > "$OUT/$name" 2> "$OUT/$name.err"
 }
 
@@ -69,6 +71,21 @@ result() { # nome pid
 prometheus() { # consulta
     kubectl -n monitoring exec prometheus-monitoring-kube-prometheus-prometheus-0 -c prometheus -- \
         promtool query instant http://localhost:9090 "$1"
+}
+
+alert() { # nome segundos: espera o alerta disparar
+    local i
+    for ((i = 0; i < $2; i += 3)); do
+        prometheus "ALERTS{alertname=\"$1\",alertstate=\"firing\"}" | grep -q firing && return 0
+        sleep 3
+    done
+    fail "o alerta $1 não disparou"
+}
+
+serves() { # versão: espera o serviço responder com ela
+    local i
+    for ((i = 0; i < 60; i += 2)); do [ "$(served)" = "$1" ] && return 0; sleep 2; done
+    fail "o serviço não respondeu com a versão $1"
 }
 
 images() {
@@ -85,8 +102,7 @@ instala() { # sobe em um namespace que exige o nível "restricted"
     kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted --overwrite > /dev/null
     deploy v1
     wait_phase Healthy 180
-    for _ in $(seq 30); do [ "$(served 2>/dev/null)" = v1 ] && return 0; sleep 2; done
-    fail "o serviço não respondeu com a versão v1"
+    serves v1
 }
 
 rotas() {
@@ -148,12 +164,13 @@ entrega_com_erro() { # as probes passam, mas os pedidos falham: a análise tem d
     deploy v2; wait_phase Healthy 240
 }
 
-entrega_quebrada() { # erro de sintaxe: nunca fica pronta, nunca recebe tráfego
+entrega_quebrada() { # erro de sintaxe: nunca fica pronta, nunca recebe tráfego, e alguém é avisado
     deploy v2; wait_phase Healthy 240
     load quebrada 90s 0 & local pid=$!
     sleep 5; deploy quebrada --set canary.progressDeadlineSeconds=60
     wait_phase Degraded 180
     result quebrada $pid
+    alert DesafioPhpEntregaParada 150
     deploy v2; wait_phase Healthy 240
 }
 
@@ -206,14 +223,11 @@ escala() { # CPU alta cria pods
 
 alerta() { # fila no PHP dispara o alerta
     load alerta 200s 1 -e TARGET='/stress?ms=5000' -e RATE=20 -e MAX_P95_MS=60000 & local pid=$!
-    for _ in $(seq 95); do
-        if prometheus 'ALERTS{alertname="DesafioPhpFila",alertstate="firing"}' | grep -q firing; then
-            kill $pid 2>/dev/null || true
-            return 0
-        fi
-        sleep 2
-    done
-    fail "o alerta de fila não disparou"
+    alert DesafioPhpFila 190
+    kill $pid
+    # A fila esvazia antes do próximo teste.
+    wait $pid 2>/dev/null || true
+    wait_phase Healthy 60
 }
 
 gitops() { # o Argo CD instala a partir do GitHub, entrega uma versão e desfaz mudança manual
@@ -238,7 +252,7 @@ gitops() { # o Argo CD instala a partir do GitHub, entrega uma versão e desfaz 
     kubectl -n "$NS" wait --for=delete pod -l app.kubernetes.io/instance="$APP" --timeout=120s > /dev/null
     release v1
     synced 180
-    for _ in $(seq 30); do [ "$(served 2>/dev/null)" = v1 ] && break; sleep 2; done
+    serves v1
 
     load gitops 170s 0 & local pid=$!
     sleep 5; release v2
@@ -266,8 +280,15 @@ for name in "$@"; do
     # Em um processo separado, para o "set -e" valer dentro do teste.
     status=0
     if [[ " ${ALL[*]} " != *" $name "* ]]; then echo "teste desconhecido: $name" >&2; exit 1; fi
-    set +e; (set -e; "$name"); status=$?; set -e
-    if [ $status -eq 0 ]; then echo "   ok ($((SECONDS - start))s)"; else failed+=("$name"); fi
+    # A carga de fundo termina junto com o teste.
+    set +e; (trap 'kill $(jobs -p) 2>/dev/null || true' EXIT; set -e; "$name"); status=$?; set -e
+    if [ $status -eq 0 ]; then
+        echo "   ok ($((SECONDS - start))s)"
+    else
+        failed+=("$name")
+        # Volta a uma versão boa, para uma falha não derrubar os testes seguintes.
+        [ "$name" = instala ] || (deploy v2; wait_phase Healthy 240) || true
+    fi
     # Sem instalação, os outros testes só repetiriam o mesmo erro.
     if [ "$name" = instala ] && [ $status -ne 0 ]; then break; fi
 done

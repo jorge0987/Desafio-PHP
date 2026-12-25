@@ -47,12 +47,12 @@ No desligamento, o nginx continua atendendo por 10 segundos enquanto o pod sai d
 
 ## Desenho para a AWS
 
-Escrito em `terraform/` e **nunca aplicado**: VPC em três zonas, EKS 1.37 em Auto Mode, API do cluster fechada para a internet por padrão, alerta de gasto e estado remoto com trava. O caminho está em [AWS.md](AWS.md).
+Escrito em `terraform/` e **não aplicado a partir desta versão**: VPC em três zonas, EKS 1.37 em Auto Mode, API do cluster fechada para a internet por padrão, alerta de gasto e estado remoto com trava. O caminho está em [AWS.md](AWS.md).
 
 ## Limites conhecidos
 
 - Não há TLS no chart. Ele deve terminar no Gateway, com certificado do ambiente.
 - A análise da entrega usa as métricas do Traefik. Outro Gateway exige trocar a consulta em `templates/rollout.yaml` e em `templates/monitoring.yaml`.
-- Sem tráfego na versão nova, não há medida, e a entrega para à espera de uma pessoa. É de propósito: silêncio não é aprovação.
+- Sem tráfego na versão nova, não há medida, e a entrega para à espera de uma pessoa. É de propósito: silêncio não é aprovação. O alerta `DesafioPhpEntregaParada` avisa.
 - Não há rastreamento distribuído. O log do nginx traz `request_id`, repassado ao PHP.
 - A assinatura da imagem é gerada, mas o cluster ainda não a exige na entrada.
