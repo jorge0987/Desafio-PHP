@@ -62,7 +62,7 @@ spec:
           labels: {severity: critical}
           annotations:
             summary: Nenhum pod do serviço entrega métricas.
-            runbook_url: https://github.com/jorge0987/Desafio-PHP/blob/main/docs/RUNBOOK.md#sem-metricas
+            runbook_url: https://github.com/jorge0987/Desafio-PHP/blob/main/docs/RUNBOOK.md#sem-métricas
     {{- if .Values.canary.enabled }}
     - name: {{ $name }}.entrega
       rules:

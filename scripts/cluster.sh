@@ -2,6 +2,7 @@
 # Cria ou apaga um cluster local com tudo o que o chart usa.
 # Uso: scripts/cluster.sh <up|down>
 # Precisa de docker, k3d, kubectl e helm. Usa um kubeconfig próprio, em .kube/.
+# Com ARGOCD=false, não instala o Argo CD, usado só pelo teste "gitops".
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,18 +23,20 @@ case "${1:-}" in
         k3d kubeconfig get "$CLUSTER" > "$KUBECONFIG"
         chmod 600 "$KUBECONFIG"
 
-        helm upgrade --install monitoring kube-prometheus-stack --version 96.9.5 \
-            --repo https://prometheus-community.github.io/helm-charts \
-            --namespace monitoring --create-namespace \
-            --values deploy/local/prometheus-values.yaml --wait --timeout 10m
-        helm upgrade --install argo-rollouts argo-rollouts --version 2.44.2 \
-            --repo https://argoproj.github.io/argo-helm \
-            --namespace argo-rollouts --create-namespace \
-            --values deploy/local/rollouts-values.yaml --wait --timeout 10m
-        helm upgrade --install argocd argo-cd --version 10.20.14 \
-            --repo https://argoproj.github.io/argo-helm \
-            --namespace argocd --create-namespace \
-            --values deploy/local/argocd-values.yaml --wait --timeout 10m
+        install() { # release chart versão repositório namespace valores
+            helm upgrade --install "$1" "$2" --version "$3" --repo "$4" --namespace "$5" --create-namespace \
+                --values "deploy/local/$6" --wait --timeout 8m
+        }
+        pids=()
+        install monitoring kube-prometheus-stack 96.9.5 https://prometheus-community.github.io/helm-charts \
+            monitoring prometheus-values.yaml & pids+=($!)
+        install argo-rollouts argo-rollouts 2.44.2 https://argoproj.github.io/argo-helm \
+            argo-rollouts rollouts-values.yaml & pids+=($!)
+        if [ "${ARGOCD:-true}" = true ]; then
+            install argocd argo-cd 10.20.14 https://argoproj.github.io/argo-helm \
+                argocd argocd-values.yaml & pids+=($!)
+        fi
+        for pid in "${pids[@]}"; do wait "$pid"; done
         kubectl -n kube-system wait --for=create gateway/traefik-gateway --timeout 5m
         kubectl -n kube-system wait --for=condition=Programmed gateway/traefik-gateway --timeout 5m
         echo "Pronto. export KUBECONFIG=$KUBECONFIG"

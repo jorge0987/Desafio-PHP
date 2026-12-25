@@ -139,6 +139,8 @@ jobs:
           scripts/tools.sh helm k3d k6 kubectl
           echo "$PWD/.bin" >> "$GITHUB_PATH"
       - run: scripts/cluster.sh up
+        env:
+          ARGOCD: ${{ contains(matrix.tests, 'gitops') }}
       - run: |
           read -ra tests <<< "$TESTS"
           scripts/e2e.sh "${tests[@]}"

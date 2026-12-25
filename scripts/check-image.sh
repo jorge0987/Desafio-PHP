@@ -11,7 +11,7 @@ fail() { echo "FALHOU: $*" >&2; exit 1; }
 value() { awk -v name="$1" '$1 == name || index($1, name "{") == 1 {print $2; exit}' <<< "$2"; }
 
 compose up -d --no-build --wait
-curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null "http://localhost:$INTERNAL_PORT/ready"
+curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null "http://localhost:$INTERNAL_PORT/started"
 docker run --rm --network host -v "$PWD/tests/k6:/k6:ro" grafana/k6:2.4.0 run --quiet --summary-mode=disabled \
     -e BASE_URL="http://localhost:$PORT" /k6/smoke.js
 echo "ok: rotas"
@@ -22,7 +22,8 @@ metrics=$(curl -fsS -m 2 "http://localhost:$INTERNAL_PORT/metrics") || fail "sem
 [ "$(value phpfpm_active_processes "$metrics")" = 8 ] || fail "deveriam aparecer 8 processos ocupados: $metrics"
 [ "$(value phpfpm_listen_queue "$metrics")" -gt 0 ] || fail "deveria aparecer fila: $metrics"
 [ "$(code "$INTERNAL_PORT/livez")" = 200 ] || fail "a liveness caiu com o PHP ocupado"
-echo "ok: métricas e liveness com todos os processos ocupados"
+[ "$(code "$INTERNAL_PORT/ready")" = 200 ] || fail "um pico de carga tiraria o pod do balanceamento"
+echo "ok: métricas e probes com todos os processos ocupados"
 sleep 11
 
 slow=$(mktemp)

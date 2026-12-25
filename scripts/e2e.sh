@@ -73,6 +73,17 @@ prometheus() { # consulta
         promtool query instant http://localhost:9090 "$1"
 }
 
+base() { # imagem: parte de uma versão saudável, sem passar pela entrega progressiva
+    if [ "$(phase 2>/dev/null)" = Healthy ] && [ "$(served)" = "$1" ]; then return 0; fi
+    if helm status "$APP" --namespace "$NS" > /dev/null 2>&1; then
+        helm uninstall "$APP" --namespace "$NS" --wait > /dev/null
+        kubectl -n "$NS" wait --for=delete pod -l app.kubernetes.io/instance="$APP" --timeout=120s > /dev/null
+    fi
+    deploy "$1"
+    wait_phase Healthy 180
+    serves "$1"
+}
+
 alert() { # nome segundos: espera o alerta disparar
     local i
     for ((i = 0; i < $2; i += 3)); do
@@ -140,7 +151,7 @@ metricas() {
 }
 
 entrega_boa() { # v1 -> v2 sob carga, sem perder pedido
-    deploy v1; wait_phase Healthy 240
+    base v1
     load boa 150s 0 & local pid=$!
     sleep 5; deploy v2
     local seen=0
@@ -153,7 +164,7 @@ entrega_boa() { # v1 -> v2 sob carga, sem perder pedido
 }
 
 entrega_com_erro() { # as probes passam, mas os pedidos falham: a análise tem de reverter sozinha
-    deploy v2; wait_phase Healthy 240
+    base v2
     load erro 120s 0.25 & local pid=$!
     sleep 5; deploy erro
     wait_phase Degraded 180
@@ -165,7 +176,7 @@ entrega_com_erro() { # as probes passam, mas os pedidos falham: a análise tem d
 }
 
 entrega_quebrada() { # erro de sintaxe: nunca fica pronta, nunca recebe tráfego, e alguém é avisado
-    deploy v2; wait_phase Healthy 240
+    base v2
     load quebrada 90s 0 & local pid=$!
     sleep 5; deploy quebrada --set canary.progressDeadlineSeconds=60
     wait_phase Degraded 180
@@ -221,13 +232,16 @@ escala() { # CPU alta cria pods
     log "de $before para $after pods"
 }
 
-alerta() { # fila no PHP dispara o alerta
+alerta() { # fila no PHP dispara o alerta, sem tirar pod do ar
+    local pods
+    wait_phase Healthy 60
+    mapfile -t pods < <(kubectl -n "$NS" get pod -l app.kubernetes.io/instance="$APP" -o name)
     load alerta 200s 1 -e TARGET='/stress?ms=5000' -e RATE=20 -e MAX_P95_MS=60000 & local pid=$!
     alert DesafioPhpFila 190
+    kubectl -n "$NS" wait --for=condition=Ready "${pods[@]}" --timeout=1s > /dev/null || fail "a carga tirou pod do ar"
     kill $pid
-    # A fila esvazia antes do próximo teste.
     wait $pid 2>/dev/null || true
-    wait_phase Healthy 60
+    wait_phase Healthy 120
 }
 
 gitops() { # o Argo CD instala a partir do GitHub, entrega uma versão e desfaz mudança manual
@@ -239,7 +253,8 @@ gitops() { # o Argo CD instala a partir do GitHub, entrega uma versão e desfaz 
             [ "$(app '{.status.sync.status}/{.status.health.status}')" = Synced/Healthy ] && return 0
             sleep 3
         done
-        app '{.status}'; echo
+        app '{range .status.resources[?(@.status!="Synced")]}{.kind}/{.name} {.status}{"\n"}{end}'
+        kubectl -n "$NS" get httproute "$APP" -o yaml --show-managed-fields
         fail "o Argo CD não chegou a Synced/Healthy"
     }
     release() { # imagem: troca só a revisão e os valores do arquivo de produção
@@ -287,7 +302,7 @@ for name in "$@"; do
     else
         failed+=("$name")
         # Volta a uma versão boa, para uma falha não derrubar os testes seguintes.
-        [ "$name" = instala ] || (deploy v2; wait_phase Healthy 240) || true
+        [ "$name" = instala ] || [ "$name" = gitops ] || (base v2) || true
     fi
     # Sem instalação, os outros testes só repetiriam o mesmo erro.
     if [ "$name" = instala ] && [ $status -ne 0 ]; then break; fi

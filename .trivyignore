@@ -1,0 +1,3 @@
+# O estado usa SSE-KMS com a chave gerenciada pela AWS. Uma chave própria custa por mês
+# e só ajudaria a dar acesso ao bucket para outra conta, o que não é o caso.
+AWS-0132

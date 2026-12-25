@@ -43,7 +43,7 @@ spec:
             - {name: http, containerPort: 8080}
             - {name: internal, containerPort: 8081}
           startupProbe:
-            httpGet: {path: /ready, port: internal}
+            httpGet: {path: /started, port: internal}
             periodSeconds: 1
             failureThreshold: 60
           # Só o nginx: pico de carga no PHP não pode reiniciar o pod.

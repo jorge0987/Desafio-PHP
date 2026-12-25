@@ -29,7 +29,7 @@ O workflow `CI` roda tudo abaixo e não usa a AWS.
 | `php_encerrado` | O PHP de um pod cai; o contêiner reinicia sozinho, com até 5% de erro no período |
 | `no_drenado` | Esvaziar um nó não causa erro |
 | `escala` | CPU alta cria pods |
-| `alerta` | Fila no PHP dispara o alerta |
+| `alerta` | Fila no PHP dispara o alerta, e nenhum pod sai do ar por causa da carga |
 | `gitops` | O Argo CD instala do GitHub, entrega uma versão aos poucos com zero erro e recria um recurso apagado à mão |
 
 As versões com defeito estão em `tests/imagens/Dockerfile`.

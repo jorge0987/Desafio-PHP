@@ -6,7 +6,10 @@ metadata:
   labels: {{- include "app.labels" . | nindent 4 }}
 spec:
   parentRefs:
-    - name: {{ required "informe route.gateway.name" .Values.route.gateway.name }}
+    # group, kind, weight e matches repetem o padrão da API. Sem eles, o Argo CD vê diferença.
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ required "informe route.gateway.name" .Values.route.gateway.name }}
       {{- with .Values.route.gateway.namespace }}
       namespace: {{ . }}
       {{- end }}
@@ -17,13 +20,19 @@ spec:
   hostnames: {{- toYaml . | nindent 4 }}
   {{- end }}
   rules:
-    - backendRefs:
-        - name: {{ include "app.fullname" . }}
+    - matches:
+        - path: {type: PathPrefix, value: /}
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ include "app.fullname" . }}
           port: 80
           weight: 100
         {{- if .Values.canary.enabled }}
         # O Argo Rollouts muda estes pesos durante a entrega.
-        - name: {{ include "app.fullname" . }}-canary
+        - group: ""
+          kind: Service
+          name: {{ include "app.fullname" . }}-canary
           port: 80
           weight: 0
         {{- end }}

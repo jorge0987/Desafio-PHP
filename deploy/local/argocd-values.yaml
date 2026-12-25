@@ -6,3 +6,6 @@ configs:
   cm:
     # Padrão: 120s. Menor aqui para o teste não esperar.
     timeout.reconciliation: 30s
+# O padrão é o ECR público da AWS, que limita downloads sem login.
+redis:
+  image: {repository: docker.io/library/redis}

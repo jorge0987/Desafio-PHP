@@ -49,6 +49,9 @@ module "eks" {
   subnet_ids               = module.vpc.private_subnets
   control_plane_subnet_ids = module.vpc.intra_subnets
 
+  # No Auto Mode, os nós usam o grupo de segurança do cluster. O do módulo ficaria sem uso.
+  create_node_security_group = false
+
   # "system" aceita ARM64; a imagem do serviço tem as duas arquiteturas.
   compute_config = {
     enabled    = true

@@ -1,5 +1,5 @@
-# Confere as políticas geradas, sem conta na AWS. Os documentos de política são
-# montados de verdade; só as chamadas à AWS são simuladas.
+# Confere as políticas geradas, sem conta na AWS. As regras lidas são
+# as do código; só as chamadas à AWS são simuladas.
 
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
@@ -8,6 +8,25 @@ mock_provider "aws" {
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
   }
+}
+
+# ARNs já conhecidos no plano: as políticas dependem deles.
+override_resource {
+  target          = aws_iam_policy.boundary
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/desafio-php-boundary" }
+}
+
+override_resource {
+  target          = aws_iam_openid_connect_provider.github
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+}
+
+override_resource {
+  target          = aws_s3_bucket.state
+  override_during = plan
+  values          = { arn = "arn:aws:s3:::desafio-php-tfstate-123456789012" }
 }
 
 run "confianca_restrita_ao_ambiente" {

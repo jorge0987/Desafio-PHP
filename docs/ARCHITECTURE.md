@@ -32,7 +32,8 @@ Se o PHP-FPM morre, o Kubernetes vê o contêiner terminar e o reinicia. Com os 
 
 | Probe | Rota | O que prova |
 |---|---|---|
-| Startup e readiness | `/ready`, na porta 8081 | nginx e PHP respondem. Se falhar, o pod sai do balanceamento |
+| Startup | `/started`, na porta 8081 | O código do serviço responde. Uma versão quebrada nunca recebe tráfego |
+| Readiness | `/ready`, na porta 8081 | O PHP-FPM está de pé. Não passa pela fila: um pico de carga não tira os pods do ar todos juntos |
 | Liveness | `/livez`, na porta 8081 | Só o nginx. Pico de carga no PHP não reinicia o pod |
 
 No desligamento, o nginx continua atendendo por 10 segundos enquanto o pod sai do balanceamento. O PHP-FPM para depois dele e termina os pedidos em andamento.
@@ -42,7 +43,7 @@ No desligamento, o nginx continua atendendo por 10 segundos enquanto o pod sai d
 - Roda no nível `restricted` do Kubernetes: sem root, sem capacidades, disco somente leitura, `seccomp` padrão.
 - O pod não recebe credencial da API do Kubernetes.
 - A rede aceita só o Gateway (8080) e o Prometheus (8081). Nenhuma saída é permitida.
-- `/metrics` e `/ready` não existem na porta pública. `/stress` vem desligada.
+- `/metrics`, `/started` e `/ready` não existem na porta pública. `/stress` vem desligada.
 - As imagens base são fixadas por digest. A imagem publicada leva assinatura, SBOM e proveniência.
 
 ## Desenho para a AWS
