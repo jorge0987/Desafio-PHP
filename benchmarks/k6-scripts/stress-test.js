@@ -19,7 +19,7 @@ const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 
 export default function() {
   // Stress test with minimal think time
-  let response = http.get(`${BASE_URL}/health`);
+  let response = http.get(`${BASE_URL}/info`);
   
   check(response, {
     'status is 200': (r) => r.status === 200,

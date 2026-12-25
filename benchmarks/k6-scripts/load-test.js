@@ -23,16 +23,15 @@ export default function() {
   
   check(healthResponse, {
     'health check status is 200': (r) => r.status === 200,
-    'health check returns "healthy"': (r) => r.body === 'healthy',
+    'health check returns "healthy"': (r) => r.json('status') === 'healthy',
     'health check response time < 100ms': (r) => r.timings.duration < 100,
   });
 
-  // API endpoint test (if available)
-  let apiResponse = http.get(`${BASE_URL}/api/status`);
+  let infoResponse = http.get(`${BASE_URL}/info`);
   
-  check(apiResponse, {
-    'api status is 200 or 404': (r) => r.status === 200 || r.status === 404,
-    'api response time < 200ms': (r) => r.timings.duration < 200,
+  check(infoResponse, {
+    'info status is 200': (r) => r.status === 200,
+    'info response time < 200ms': (r) => r.timings.duration < 200,
   });
 
   // Think time between requests
