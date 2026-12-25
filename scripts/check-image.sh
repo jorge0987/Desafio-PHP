@@ -5,7 +5,13 @@ cd "$(dirname "$0")/.."
 
 export PORT=${PORT:-8080} INTERNAL_PORT=${INTERNAL_PORT:-8081}
 compose() { docker compose -f app/docker-compose.yml "$@"; }
-trap 'compose down > /dev/null 2>&1' EXIT
+finish() {
+    local status=$?
+    [ "$status" -eq 0 ] || compose logs --tail 50
+    compose down > /dev/null 2>&1
+    exit "$status"
+}
+trap finish EXIT
 code() { curl -s -o /dev/null -m "${2:-5}" -w '%{http_code}' "http://localhost:$1" || true; }
 fail() { echo "FALHOU: $*" >&2; exit 1; }
 value() { awk -v name="$1" '$1 == name || index($1, name "{") == 1 {print $2; exit}' <<< "$2"; }

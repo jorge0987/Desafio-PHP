@@ -12,16 +12,23 @@ export const options = {
   thresholds: { checks: ['rate==1'] },
 };
 
+// Se algo falhar, mostra o que chegou.
+function expect(response, conditions) {
+  if (!check(response, conditions)) {
+    console.error(`${response.request.method} ${response.url}: status ${response.status} ${response.error} ${String(response.body).slice(0, 200)}`);
+  }
+}
+
 export default function () {
   const root = http.get(`${BASE_URL}/`);
-  check(root, {
+  expect(root, {
     '/ responde pelo PHP': (r) => r.status === 200 && r.json('service') === 'desafio-php',
     '/ traz o id do pedido': (r) => r.headers['X-Request-Id'] !== undefined,
     '/ não mostra a versão do servidor': (r) => !/\d/.test(r.headers['Server'] || ''),
   });
-  check(http.get(`${BASE_URL}/health`), { '/health responde 200': (r) => r.status === 200 });
-  check(http.get(`${BASE_URL}/metrics`), { '/metrics não é pública': (r) => r.status === 404 });
-  check(http.get(`${BASE_URL}/ready`), { '/ready não é pública': (r) => r.status === 404 });
-  check(http.get(`${BASE_URL}/nao-existe`), { 'rota desconhecida dá 404': (r) => r.status === 404 });
-  check(http.post(`${BASE_URL}/`, 'x'), { 'POST é recusado': (r) => r.status === 405 });
+  expect(http.get(`${BASE_URL}/health`), { '/health responde 200': (r) => r.status === 200 });
+  expect(http.get(`${BASE_URL}/metrics`), { '/metrics não é pública': (r) => r.status === 404 });
+  expect(http.get(`${BASE_URL}/ready`), { '/ready não é pública': (r) => r.status === 404 });
+  expect(http.get(`${BASE_URL}/nao-existe`), { 'rota desconhecida dá 404': (r) => r.status === 404 });
+  expect(http.post(`${BASE_URL}/`, 'x'), { 'POST é recusado': (r) => r.status === 405 });
 }
