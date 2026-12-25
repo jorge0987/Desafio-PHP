@@ -6,11 +6,12 @@ export let options = {
   duration: '30s', // Quick smoke test
   thresholds: {
     'http_req_duration': ['p(95)<100'], // Strict thresholds for smoke test
+    'checks': ['rate==1'],
     'http_req_failed': ['rate<0.001'], // Very low error tolerance
   },
 };
 
-const BASE_URL = 'http://k8s-laraveld-laravelp-2e15132902-72eebfdc1be00901.elb.us-east-1.amazonaws.com';
+const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 
 export default function() {
   // Basic connectivity test
@@ -18,16 +19,14 @@ export default function() {
   
   check(healthResponse, {
     'health endpoint is accessible': (r) => r.status === 200,
-    'health endpoint returns correct response': (r) => r.body === 'healthy',
-    'health endpoint response time is fast': (r) => r.timings.duration < 50,
+    'health endpoint returns correct response': (r) => r.json('status') === 'healthy',
   });
 
-  // Test additional endpoints if they exist
-  let apiResponse = http.get(`${BASE_URL}/api/status`);
-  
-  check(apiResponse, {
-    'api endpoint responds': (r) => r.status === 200 || r.status === 404,
-  });
+  for (const path of ['/ready', '/ping', '/info', '/metrics']) {
+    check(http.get(`${BASE_URL}${path}`), {
+      [`${path} returns 200`]: (r) => r.status === 200,
+    });
+  }
 }
 
 export function handleSummary(data) {

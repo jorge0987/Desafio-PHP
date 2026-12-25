@@ -65,40 +65,10 @@ variable "node_group_disk_size" {
   default     = 20
 }
 
-variable "enable_cluster_autoscaler" {
-  description = "Enable cluster autoscaler"
-  type        = bool
-  default     = true
-}
-
 variable "enable_alb_controller" {
   description = "Enable AWS Load Balancer Controller"
   type        = bool
   default     = true
-}
-
-variable "enable_ebs_csi_driver" {
-  description = "Enable EBS CSI driver"
-  type        = bool
-  default     = true
-}
-
-variable "enable_metrics_server" {
-  description = "Enable metrics server"
-  type        = bool
-  default     = true
-}
-
-variable "domain_name" {
-  description = "Domain name for ALB (optional)"
-  type        = string
-  default     = ""
-}
-
-variable "certificate_arn" {
-  description = "ACM certificate ARN for HTTPS (optional)"
-  type        = string
-  default     = ""
 }
 
 variable "use_spot_instances" {

@@ -1,10 +1,6 @@
 name: 🧪 Automated Testing Suite
 
 on:
-  schedule:
-    # Run daily at 02:00 UTC
-    - cron: '0 2 * * *'
-  
   workflow_dispatch:
     inputs:
       test_type:
@@ -50,26 +46,27 @@ jobs:
         id: check
         run: |
           # Check if cluster exists
-          CLUSTER_STATUS=$(aws eks describe-cluster --name laravel-cluster --region ${{ env.AWS_REGION }} --query 'cluster.status' --output text 2>/dev/null || echo "NOTFOUND")
+          CLUSTER_STATUS=$(aws eks describe-cluster --name laravel-swoole-cluster --region ${{ env.AWS_REGION }} --query 'cluster.status' --output text 2>/dev/null || echo "NOTFOUND")
           
           if [ "$CLUSTER_STATUS" == "ACTIVE" ]; then
             echo "exists=true" >> $GITHUB_OUTPUT
             
             # Configure kubectl and get load balancer
-            aws eks update-kubeconfig --name laravel-cluster --region ${{ env.AWS_REGION }}
+            aws eks update-kubeconfig --name laravel-swoole-cluster --region ${{ env.AWS_REGION }}
             
             NAMESPACE="laravel"
             if [ "${{ github.event.inputs.target_environment }}" == "staging" ]; then
               NAMESPACE="laravel-staging"
             fi
             
-            LB_URL=$(kubectl get svc laravel-service -n $NAMESPACE -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || echo "")
+            LB_URL=$(kubectl get svc -l app.kubernetes.io/name=laravel-app -n $NAMESPACE -o jsonpath='{.items[0].status.loadBalancer.ingress[0].hostname}' 2>/dev/null || echo "")
             echo "lb_url=$LB_URL" >> $GITHUB_OUTPUT
             
             echo "✅ Cluster active with load balancer: $LB_URL"
           else
             echo "exists=false" >> $GITHUB_OUTPUT
             echo "❌ Cluster not found or not active"
+            exit 1
           fi
 
   smoke-tests:
@@ -78,7 +75,7 @@ jobs:
     needs: check-environment
     if: |
       needs.check-environment.outputs.cluster-exists == 'true' &&
-      (github.event.inputs.test_type == 'smoke' || github.event.inputs.test_type == 'all' || github.event_name == 'schedule')
+      (github.event.inputs.test_type == 'smoke' || github.event.inputs.test_type == 'all')
     
     steps:
       - name: 📥 Checkout Code
@@ -121,11 +118,8 @@ jobs:
         run: |
           LB_URL="${{ needs.check-environment.outputs.load-balancer }}"
           
-          # Update k6 script with current URL
-          sed -i "s|http://k8s-laraveld.*amazonaws.com|http://$LB_URL|g" benchmarks/k6-scripts/smoke-test.js
-          
           # Run smoke test
-          k6 run benchmarks/k6-scripts/smoke-test.js
+          k6 run -e BASE_URL="http://$LB_URL" benchmarks/k6-scripts/smoke-test.js
 
       - name: 📤 Upload Test Results
         if: always()
@@ -157,11 +151,8 @@ jobs:
         run: |
           LB_URL="${{ needs.check-environment.outputs.load-balancer }}"
           
-          # Update k6 script with current URL
-          sed -i "s|http://k8s-laraveld.*amazonaws.com|http://$LB_URL|g" benchmarks/k6-scripts/load-test.js
-          
           # Run load test
-          k6 run benchmarks/k6-scripts/load-test.js
+          k6 run -e BASE_URL="http://$LB_URL" benchmarks/k6-scripts/load-test.js
 
       - name: 📤 Upload Test Results
         if: always()
@@ -193,11 +184,8 @@ jobs:
         run: |
           LB_URL="${{ needs.check-environment.outputs.load-balancer }}"
           
-          # Update k6 script with current URL
-          sed -i "s|http://k8s-laraveld.*amazonaws.com|http://$LB_URL|g" benchmarks/k6-scripts/stress-test.js
-          
           # Run stress test
-          k6 run benchmarks/k6-scripts/stress-test.js
+          k6 run -e BASE_URL="http://$LB_URL" benchmarks/k6-scripts/stress-test.js
 
       - name: 📤 Upload Test Results
         if: always()
@@ -233,7 +221,7 @@ jobs:
 
       - name: 🔗 Configure Kubernetes Access
         run: |
-          aws eks update-kubeconfig --name laravel-cluster --region ${{ env.AWS_REGION }}
+          aws eks update-kubeconfig --name laravel-swoole-cluster --region ${{ env.AWS_REGION }}
 
       - name: 🛡️ Security Checks
         run: |
@@ -266,11 +254,11 @@ jobs:
             NAMESPACE="laravel-staging"
           fi
           
-          IMAGE=$(kubectl get deployment laravel-deployment -n $NAMESPACE -o jsonpath='{.spec.template.spec.containers[0].image}')
+          IMAGE=$(kubectl get deployment -l app.kubernetes.io/name=laravel-app -n $NAMESPACE -o jsonpath='{.items[0].spec.template.spec.containers[0].image}')
           echo "Scanning image: $IMAGE"
           
           # Configure ECR login
-          aws ecr get-login-password --region ${{ env.AWS_REGION }} | docker login --username AWS --password-stdin 533267409012.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+          aws ecr get-login-password --region ${{ env.AWS_REGION }} | docker login --username AWS --password-stdin $(aws sts get-caller-identity --query Account --output text).dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
           
           # Pull and scan image
           docker pull $IMAGE

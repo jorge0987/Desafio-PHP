@@ -7,7 +7,7 @@
 FROM composer:2.6 AS vendor
 
 WORKDIR /app
-COPY composer.json ./
+COPY composer.json composer.lock ./
 # Instala dependências de produção e otimiza o autoloader
 RUN composer install --no-dev --no-interaction --no-plugins --no-scripts --prefer-dist --optimize-autoloader
 
@@ -20,8 +20,9 @@ ARG GID=1001
 
 WORKDIR /var/www/html
 
-# Instala dependências do sistema (apenas o necessário)
-RUN apk add --no-cache \
+# Atualiza os pacotes da imagem base (correções de segurança do Alpine)
+# e instala dependências do sistema (apenas o necessário)
+RUN apk upgrade --no-cache && apk add --no-cache \
     nginx \
     curl \
     libzip-dev \
@@ -81,13 +82,14 @@ COPY docker/k8s/php.ini /usr/local/etc/php/conf.d/99-laravel.ini
 COPY docker/k8s/php-fpm.conf /usr/local/etc/php-fpm.d/www.conf
 COPY docker/k8s/nginx.conf /etc/nginx/nginx.conf
 COPY docker/k8s/default.conf /etc/nginx/http.d/default.conf
+COPY docker/k8s/50x.html /usr/share/nginx/html/50x.html
 COPY docker/k8s/start.sh /start.sh
 RUN chmod +x /start.sh
 
 # Copia dependências do Composer do primeiro estágio
 COPY --from=vendor /app/vendor ./vendor
 
-# Copia o código da aplicação Laravel
+# Copia o código da aplicação
 COPY src/ .
 
 # Ajusta permissões para o usuário não-root

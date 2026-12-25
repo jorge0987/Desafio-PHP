@@ -20,18 +20,6 @@ on:
         options:
         - staging
         - production
-      destroy_after:
-        description: 'Auto-destroy after (hours)'
-        required: false
-        default: '0'
-        type: choice
-        options:
-        - '0'
-        - '1'
-        - '2'
-        - '6'
-        - '12'
-        - '24'
 
 env:
   AWS_REGION: us-east-1
@@ -112,13 +100,13 @@ jobs:
           echo "Waiting for EKS cluster to be fully ready..."
           
           for i in {1..20}; do
-            CLUSTER_STATUS=$(aws eks describe-cluster --name laravel-cluster --region ${{ env.AWS_REGION }} --query 'cluster.status' --output text 2>/dev/null || echo "NOTFOUND")
+            CLUSTER_STATUS=$(aws eks describe-cluster --name laravel-swoole-cluster --region ${{ env.AWS_REGION }} --query 'cluster.status' --output text 2>/dev/null || echo "NOTFOUND")
             
             if [ "$CLUSTER_STATUS" == "ACTIVE" ]; then
               echo "✅ Cluster is active, checking nodes..."
               
               # Configure kubectl
-              aws eks update-kubeconfig --name laravel-cluster --region ${{ env.AWS_REGION }}
+              aws eks update-kubeconfig --name laravel-swoole-cluster --region ${{ env.AWS_REGION }}
               
               # Wait for nodes to be ready
               kubectl wait --for=condition=Ready nodes --all --timeout=300s
@@ -171,15 +159,17 @@ jobs:
         id: build
         run: |
           IMAGE_TAG=${{ github.sha }}
-          IMAGE_URI=${{ steps.login-ecr.outputs.registry }}/laravel-k8s:$IMAGE_TAG
+          IMAGE_URI=${{ steps.login-ecr.outputs.registry }}/laravel-swoole-poc/laravel-fpm:$IMAGE_TAG
           echo "image-tag=$IMAGE_TAG" >> $GITHUB_OUTPUT
           echo "image-uri=$IMAGE_URI" >> $GITHUB_OUTPUT
 
+      - name: 🔧 Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: 🐳 Build and Push Image
         run: |
-          cd app
-          docker build -f Dockerfile.k8s -t ${{ steps.build.outputs.image-uri }} .
-          docker push ${{ steps.build.outputs.image-uri }}
+          docker buildx build --platform linux/arm64 --push \
+            -f app/Dockerfile.k8s -t ${{ steps.build.outputs.image-uri }} app
 
       - name: ⚙️ Setup kubectl and Helm
         run: |
@@ -206,7 +196,8 @@ jobs:
             --namespace $NAMESPACE \
             --create-namespace \
             --set image.tag=${{ steps.build.outputs.image-tag }} \
-            --set environment=${{ github.event.inputs.environment }} \
+            --set global.imageRegistry=${{ steps.login-ecr.outputs.registry }} \
+            --set app.environment=${{ github.event.inputs.environment }} \
             --wait
 
       - name: 🔗 Get Load Balancer URL
@@ -218,7 +209,7 @@ jobs:
           fi
           
           sleep 60
-          LB_HOSTNAME=$(kubectl get svc laravel-service -n $NAMESPACE -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+          LB_HOSTNAME=$(kubectl get svc -l app.kubernetes.io/instance=laravel-app -n $NAMESPACE -o jsonpath='{.items[0].status.loadBalancer.ingress[0].hostname}')
           echo "load-balancer=$LB_HOSTNAME" >> $GITHUB_OUTPUT
 
   integration-tests:
@@ -262,31 +253,6 @@ jobs:
             fi
           done
 
-  setup-auto-destroy:
-    name: ⏰ Setup Auto-Destroy
-    runs-on: ubuntu-latest
-    needs: [deploy-application, integration-tests]
-    if: |
-      success() && 
-      github.event.inputs.destroy_after != '0'
-    
-    steps:
-      - name: 📥 Checkout Code
-        uses: actions/checkout@v4
-
-      - name: ⏰ Schedule Destruction
-        run: |
-          DESTROY_TIME=$(date -d "+${{ github.event.inputs.destroy_after }} hours" -u +"%Y-%m-%dT%H:%M:%SZ")
-          echo "Infrastructure will be destroyed at: $DESTROY_TIME"
-          
-          # Create a workflow dispatch event for destruction
-          curl -X POST \
-            -H "Accept: application/vnd.github.v3+json" \
-            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            https://api.github.com/repos/${{ github.repository }}/actions/workflows/infrastructure.yml/dispatches \
-            -d "{\"ref\":\"main\",\"inputs\":{\"action\":\"destroy\",\"environment\":\"${{ github.event.inputs.environment }}\"}}" \
-            --header "X-GitHub-Api-Version: 2022-11-28"
-
   deployment-summary:
     name: 📊 Deployment Summary
     runs-on: ubuntu-latest
@@ -317,9 +283,4 @@ jobs:
           else
             echo "## ❌ Deployment Issues" >> $GITHUB_STEP_SUMMARY
             echo "Please check the job logs for more details." >> $GITHUB_STEP_SUMMARY
-          fi
-          
-          if [ "${{ github.event.inputs.destroy_after }}" != "0" ]; then
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "⏰ **Auto-destroy scheduled in ${{ github.event.inputs.destroy_after }} hours**" >> $GITHUB_STEP_SUMMARY
           fi

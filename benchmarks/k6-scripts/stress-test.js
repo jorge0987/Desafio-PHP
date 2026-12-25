@@ -15,11 +15,11 @@ export let options = {
   },
 };
 
-const BASE_URL = 'http://k8s-laraveld-laravelp-2e15132902-72eebfdc1be00901.elb.us-east-1.amazonaws.com';
+const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 
 export default function() {
   // Stress test with minimal think time
-  let response = http.get(`${BASE_URL}/health`);
+  let response = http.get(`${BASE_URL}/info`);
   
   check(response, {
     'status is 200': (r) => r.status === 200,
