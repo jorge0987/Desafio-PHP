@@ -20,8 +20,9 @@ ARG GID=1001
 
 WORKDIR /var/www/html
 
-# Instala dependências do sistema (apenas o necessário)
-RUN apk add --no-cache \
+# Atualiza os pacotes da imagem base (correções de segurança do Alpine)
+# e instala dependências do sistema (apenas o necessário)
+RUN apk upgrade --no-cache && apk add --no-cache \
     nginx \
     curl \
     libzip-dev \
