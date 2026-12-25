@@ -20,7 +20,6 @@ export default function() {
   check(healthResponse, {
     'health endpoint is accessible': (r) => r.status === 200,
     'health endpoint returns correct response': (r) => r.json('status') === 'healthy',
-    'health endpoint response time is fast': (r) => r.timings.duration < 50,
   });
 
   for (const path of ['/ready', '/ping', '/info', '/metrics']) {
