@@ -13,19 +13,28 @@ export let options = {
 
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 
-export default function() {
-  // Basic connectivity test
-  let healthResponse = http.get(`${BASE_URL}/health`);
-  
-  check(healthResponse, {
-    'health endpoint is accessible': (r) => r.status === 200,
-    'health endpoint returns correct response': (r) => r.json('status') === 'healthy',
-  });
+// Confere a resposta e, se falhar, mostra o que chegou.
+function expect(path, name, condition) {
+  const response = http.get(`${BASE_URL}${path}`);
 
-  for (const path of ['/ready', '/ping', '/info', '/metrics']) {
-    check(http.get(`${BASE_URL}${path}`), {
-      [`${path} returns 200`]: (r) => r.status === 200,
-    });
+  if (!check(response, { [name]: condition })) {
+    console.error(
+      `FAILED "${name}": status=${response.status} error="${response.error}" ` +
+      `time=${response.timings.duration.toFixed(1)}ms body=${JSON.stringify(String(response.body).slice(0, 200))}`
+    );
+  }
+}
+
+function isHealthy(response) {
+  return response.status === 200 && String(response.body).includes('"status":"healthy"');
+}
+
+export default function() {
+  expect('/health', '/health returns 200 and healthy', isHealthy);
+  expect('/ready', '/ready returns 200 and healthy', isHealthy);
+
+  for (const path of ['/ping', '/info', '/metrics']) {
+    expect(path, `${path} returns 200`, (r) => r.status === 200);
   }
 }
 

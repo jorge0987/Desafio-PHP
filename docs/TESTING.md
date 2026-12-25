@@ -34,7 +34,7 @@ mkdir -p benchmarks/results
 k6 run -e BASE_URL=http://localhost:8080 benchmarks/k6-scripts/smoke-test.js
 ```
 
-- `smoke-test.js`: 30 segundos. Reprova se alguma rota falhar. O CI roda por 10 segundos.
+- `smoke-test.js`: 30 segundos. Reprova se alguma rota falhar e mostra a rota, o status e o corpo recebidos. O CI roda por 10 segundos e, se reprovar, mostra também os logs do contêiner.
 - `load-test.js`: 16 minutos, até 100 usuários.
 - `stress-test.js`: 35 minutos, até 1000 usuários.
 
