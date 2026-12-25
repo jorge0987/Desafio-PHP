@@ -386,7 +386,14 @@ jobs:
               echo "✅ Production deployment successful!"
               break
             else
+              echo "⏳ Health check failed on attempt $i, retrying in 30s..."
               sleep 30
+            fi
+            
+            if [ $i -eq 5 ]; then
+              echo "❌ Health check failed after 5 attempts"
+              kubectl logs -l app.kubernetes.io/instance=laravel-app -n laravel --tail=50
+              exit 1
             fi
           done
 

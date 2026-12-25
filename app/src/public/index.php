@@ -23,7 +23,7 @@ if ($uri === '/ping' && $method === 'GET') {
     exit;
 }
 
-if ($uri === '/health' && $method === 'GET') {
+if (in_array($uri, ['/health', '/ready'], true) && $method === 'GET') {
     header('Content-Type: application/json');
     
     $health = [
