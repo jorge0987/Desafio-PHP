@@ -12,7 +12,9 @@ COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-interaction --no-plugins --no-scripts --prefer-dist --optimize-autoloader
 
 # --- 2. Production Stage: Cria a imagem final otimizada ---
-FROM php:8.2-fpm-alpine AS app
+# 8.4 ou mais nova: na 8.2, fpm_get_status() (/metrics) derruba o processo
+# quando outro está sendo trocado (php-src GH-18662 e GH-19974).
+FROM php:8.4-fpm-alpine AS app
 
 # Argumentos para UID/GID para consistência de permissões
 ARG UID=1001
