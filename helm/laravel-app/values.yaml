@@ -3,23 +3,24 @@
 
 # Global settings
 global:
-  imageRegistry: "797805597792.dkr.ecr.us-east-1.amazonaws.com"
+  # Endereço do registro, sem barra no fim. Vazio: imagem local ou Docker Hub.
+  imageRegistry: ""
 
 # Application configuration
 app:
-  name: laravel-app
   version: "1.0.0"
   environment: production
   
 # Image configuration
 image:
   repository: laravel-swoole-poc/laravel-fpm
-  tag: "k8s-v1.1.0"
+  # Obrigatória: --set image.tag=...
+  tag: ""
   pullPolicy: Always
 
 # PHP-FPM specific configuration
 phpfpm:
-  enabled: true
+  # Só vale com autoscaling.enabled=false
   replicaCount: 2
   
   resources:
@@ -39,19 +40,6 @@ phpfpm:
     pm_max_spare_servers: 35
     pm_max_requests: 500
 
-# Swoole configuration (optional)
-swoole:
-  enabled: false
-  replicaCount: 1
-  
-  resources:
-    limits:
-      cpu: 1000m
-      memory: 1Gi
-    requests:
-      cpu: 500m
-      memory: 512Mi
-
 # Service configuration (LoadBalancer Internet-Facing)
 service:
   type: LoadBalancer
@@ -64,7 +52,6 @@ service:
 # Ingress configuration (DESABILITADO para teste inicial)
 ingress:
   enabled: false
-  className: "alb"
 
 # Horizontal Pod Autoscaler
 autoscaling:
@@ -115,7 +102,7 @@ containerSecurityContext:
 # Pod annotations
 podAnnotations:
   prometheus.io/scrape: "true"
-  prometheus.io/port: "9000"
+  prometheus.io/port: "8080"
   prometheus.io/path: "/metrics"
 
 # Node selection
@@ -130,13 +117,3 @@ serviceAccount:
   # Vazio: usa o nome do release. Um nome fixo faria dois releases no mesmo
   # namespace (canary e laravel-app) disputarem a mesma conta.
   name: ""
-
-# Monitoring
-monitoring:
-  enabled: true
-  serviceMonitor:
-    enabled: true
-    labels:
-      app: laravel-app
-    interval: 30s
-    path: /metrics

@@ -147,21 +147,5 @@ output "connection_info" {
     ecr_login      = "aws ecr get-login-password --region ${var.aws_region} | docker login --username AWS --password-stdin ${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com"
     cluster_name   = module.eks.cluster_name
     region         = var.aws_region
-    namespace      = "laravel-demo"
-  }
-}
-
-# Cost Estimation (approximate)
-output "estimated_monthly_cost_usd" {
-  description = "Estimated monthly cost in USD (approximate)"
-  value = {
-    eks_control_plane  = "$72.00"
-    ec2_nodes_ondemand = "${var.node_group_desired_size * 30.00}"
-    ec2_nodes_spot     = "${var.node_group_desired_size * 9.00}"
-    alb                = "$16.20"
-    ebs_storage        = "${var.node_group_desired_size * var.node_group_disk_size * 0.10}"
-    data_transfer      = "$5.00"
-    total_spot         = "${72 + (var.node_group_desired_size * 9) + 16.20 + (var.node_group_desired_size * var.node_group_disk_size * 0.10) + 5}"
-    total_ondemand     = "${72 + (var.node_group_desired_size * 30) + 16.20 + (var.node_group_desired_size * var.node_group_disk_size * 0.10) + 5}"
   }
 }

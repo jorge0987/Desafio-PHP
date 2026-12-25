@@ -1,6 +1,6 @@
 apiVersion: v2
 name: laravel-app
-description: Laravel PHP Application with FPM and Swoole support
+description: Serviço PHP com nginx e PHP-FPM
 type: application
 version: 0.1.0
 appVersion: "1.0.0"
@@ -10,11 +10,9 @@ maintainers:
     email: jorge@example.com
 
 keywords:
-  - laravel
   - php
   - kubernetes
   - devops
-  - swoole
 
 home: https://github.com/jorge0987/Desafio-PHP
 sources:

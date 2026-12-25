@@ -12,7 +12,7 @@ project_name = "laravel-eks"
 # EKS Cluster Configuration
 # ================================
 cluster_name = "laravel-demo"
-cluster_version = "1.30"  # Latest stable version
+cluster_version = "1.30"
 
 # ================================
 # Network Configuration
@@ -36,16 +36,8 @@ use_spot_instances = true       # Use spot instances for ~70% cost savings
 # ================================
 # Feature Flags
 # ================================
-enable_cluster_autoscaler = true
 enable_alb_controller = true
-enable_ebs_csi_driver = true
-enable_metrics_server = true
 
-# ================================
-# Optional: Domain and SSL
-# ================================
-# domain_name = "laravel-demo.your-domain.com"
-# certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/12345678-1234-1234-1234-123456789012"
 
 # ================================
 # Example configurations for different environments:

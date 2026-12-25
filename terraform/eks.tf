@@ -36,7 +36,7 @@ module "eks" {
       desired_size = var.node_group_desired_size
 
       disk_size = var.node_group_disk_size
-      ami_type  = "AL2_ARM_64"  # ARM64 para melhor performance e custo
+      ami_type  = "AL2_ARM_64" # ARM64 para melhor performance e custo
 
       # Spot instances for cost optimization
       capacity_type = var.use_spot_instances ? "SPOT" : "ON_DEMAND"
