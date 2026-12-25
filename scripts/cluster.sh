@@ -37,6 +37,9 @@ case "${1:-}" in
                 argocd argocd-values.yaml & pids+=($!)
         fi
         for pid in "${pids[@]}"; do wait "$pid"; done
+        # O k3s instala a Gateway API por conta própria, em segundo plano.
+        kubectl wait --for=create crd/gateways.gateway.networking.k8s.io --timeout 5m
+        kubectl wait --for=condition=Established crd/gateways.gateway.networking.k8s.io --timeout 1m
         kubectl -n kube-system wait --for=create gateway/traefik-gateway --timeout 5m
         kubectl -n kube-system wait --for=condition=Programmed gateway/traefik-gateway --timeout 5m
         echo "Pronto. export KUBECONFIG=$KUBECONFIG"
