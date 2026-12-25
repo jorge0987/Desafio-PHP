@@ -58,7 +58,11 @@ spec:
         prometheus:
           address: {{ .Values.canary.prometheusAddress }}
           query: |
-            sum(rate(traefik_service_requests_total{service=~".+-svc-{{ .Release.Namespace }}-{{ include "app.fullname" . }}-canary-[0-9]+@.+",code!~"5.."}[1m]))
+            (
+              sum(rate(traefik_service_requests_total{service=~".+-svc-{{ .Release.Namespace }}-{{ include "app.fullname" . }}-canary-[0-9]+@.+",code!~"5.."}[1m]))
+              # Se tudo falha, não há série de sucesso: vale zero, não "sem medida".
+              or vector(0)
+            )
             /
             sum(rate(traefik_service_requests_total{service=~".+-svc-{{ .Release.Namespace }}-{{ include "app.fullname" . }}-canary-[0-9]+@.+"}[1m]))
 {{- end }}

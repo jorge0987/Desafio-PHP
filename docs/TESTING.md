@@ -7,7 +7,7 @@ O workflow `CI` roda tudo abaixo e não usa a AWS.
 | Job | O que reprova |
 |---|---|
 | PHP | Teste de rota, PHPStan nível 8, PHPCS ou pacote com falha conhecida |
-| Chart e workflows | Manifesto fora do esquema, valor perigoso aceito, configuração insegura |
+| Chart e workflows | Manifesto fora do esquema, valor perigoso aceito, configuração insegura, ou consulta de alerta e de entrega com resultado errado (dados simulados) |
 | Terraform | Plano com erro ou regra de segurança quebrada, com a AWS simulada |
 | Imagem | Rota que não responde, métrica que some com o PHP ocupado, desligamento que corta pedido, ou vulnerabilidade alta ou crítica com correção disponível, em amd64 e arm64 |
 | Cluster | Qualquer teste da bateria. São três clusters ao mesmo tempo, cada um com uma parte |
